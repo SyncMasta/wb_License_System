@@ -1384,17 +1384,21 @@ class WbLicenseKey(models.Model):
         dev_line = self._dev_order_line()
         if not order or not dev_line or 'subscription_state' not in order._fields:
             raise UserError(_("Die DEV-Lizenz hat kein Abo mit DEV-Zeile."))
-        upsell = order._create_renew_upsell_order(
-            '7_upsell', _("Upgrade der DEV-Lizenz %s auf Produktiv.", self.name))
-        upsell_dev = upsell.order_line.filtered(lambda l: l.parent_line_id == dev_line)
-        if not upsell_dev:
-            # Odoo uebernimmt nur vorab abgerechnete, wiederkehrende Zeilen in
-            # den Upsell. Ohne Gutschriftzeile zahlte der Kunde den vollen
-            # Produktivpreis statt der Differenz.
+        # Vor dem Anlegen pruefen: Odoo uebernimmt nur vorab abgerechnete,
+        # wiederkehrende Zeilen in den Upsell. Ohne Gutschriftzeile zahlte der
+        # Kunde den vollen Produktivpreis statt der Differenz.
+        if not dev_line.recurring_invoice or dev_line._is_postpaid_line():
             raise UserError(_(
                 "Das Abo %(abo)s liefert keine DEV-Zeile für den Upsell. Das "
                 "DEV-Produkt muss wiederkehrend sein und nach Bestellung "
                 "abgerechnet werden (nicht nach Lieferung).", abo=order.name))
+        upsell = order._create_renew_upsell_order(
+            '7_upsell', _("Upgrade der DEV-Lizenz %s auf Produktiv.", self.name))
+        upsell_dev = upsell.order_line.filtered(lambda l: l.parent_line_id == dev_line)
+        if not upsell_dev:
+            # Sicherheitsnetz, falls Odoo die Zeile aus anderem Grund weglaesst
+            raise UserError(_(
+                "Das Abo %(abo)s liefert keine DEV-Zeile für den Upsell.", abo=order.name))
         upsell_dev.product_uom_qty = -1
         upsell.write({
             'wb_upgrade_license_id': self.id,

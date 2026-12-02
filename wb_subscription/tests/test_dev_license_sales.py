@@ -6,6 +6,7 @@ DECISIONS.md #91-93.
 
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import UserError, ValidationError
@@ -222,9 +223,12 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         today = fields.Date.today()
         order.write({'start_date': today - timedelta(days=10),
                      'next_invoice_date': today + timedelta(days=20)})
-        with self.assertRaises(UserError) as cm:
+        with patch.object(type(order), '_create_renew_upsell_order') as anlegen, \
+                self.assertRaises(UserError) as cm:
             dev.action_upgrade_to_production()
-        self.assertIn('DEV-Zeile', str(cm.exception))
+        # K1: geprueft wird vor dem Anlegen des Upsells
+        anlegen.assert_not_called()
+        self.assertIn('nach Bestellung', str(cm.exception))
         self.assertFalse(dev.converted_to_license_id)
 
     def test_migration_releases_and_next_copy_claims(self):

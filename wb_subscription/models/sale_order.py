@@ -184,7 +184,7 @@ class SaleOrder(models.Model):
 
     @api.model
     def _wb_raise_missing_plan(self, missing):
-        """RedirectWarning: Lizenz-Produkt ohne Default-Subscription-Plan."""
+        """Raise a RedirectWarning pointing to the license product without default plan."""
         raise RedirectWarning(
             _("Lizenz-Produkt '%s' hat keinen Default-Subscription-Plan "
               "konfiguriert. Ohne Plan kann keine Subscription erstellt "
