@@ -23,13 +23,17 @@ class _DevSetup(_InstanceSetup):
     def _setup_dev(cls):
         cls._setup_license()
         cls.prod_tmpl = cls.license.product_id.product_tmpl_id
-        cls.prod_tmpl.write({'list_price': 100.0, 'type': 'service'})
+        # invoice_policy ausdruecklich: Die Datenbank kann 'delivery' als
+        # Standard haben (s02), dann laesst Odoo die Zeile im Upsell weg.
+        cls.prod_tmpl.write({'list_price': 100.0, 'type': 'service',
+                             'invoice_policy': 'order'})
         cls.dev_tmpl = cls.env['product.template'].create({
             'name': 'INST DEV-Lizenz',
             'wb_is_license_product': True,
             'wb_dev_of_tmpl_id': cls.prod_tmpl.id,
             'list_price': 30.0,
             'type': 'service',
+            'invoice_policy': 'order',
         })
         cls.has_subscription = 'sale.subscription.plan' in cls.env
         if cls.has_subscription:
@@ -155,7 +159,9 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         })
         if 'subscription_state' not in upsell._fields:
             self.skipTest("sale_subscription nicht installiert")
-        upsell.subscription_state = '7_upsell'
+        # Odoo 19 prueft beim Upsell die Waehrung gegen das Abo: ohne
+        # subscription_id ist das ein Fehler.
+        upsell.write({'subscription_id': order.id, 'subscription_state': '7_upsell'})
         before = self.env['wb.license.key'].search_count([])
         upsell._wb_issue_license_keys()
         self.assertEqual(self.env['wb.license.key'].search_count([]), before)
@@ -204,6 +210,23 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
 
         with self.assertRaises(UserError):
             dev.action_upgrade_to_production()
+
+    def test_upgrade_refuses_postpaid_dev_line(self):
+        """Odoo uebernimmt nachtraeglich abgerechnete Zeilen nicht in den
+        Upsell. Ohne die DEV-Zeile (-1) zahlte der Kunde den vollen
+        Produktivpreis: das Upgrade muss dann abbrechen."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        self.dev_tmpl.invoice_policy = 'delivery'
+        _inst, order, dev = self._paid_dev_license()
+        order.action_confirm()
+        today = fields.Date.today()
+        order.write({'start_date': today - timedelta(days=10),
+                     'next_invoice_date': today + timedelta(days=20)})
+        with self.assertRaises(UserError) as cm:
+            dev.action_upgrade_to_production()
+        self.assertIn('DEV-Zeile', str(cm.exception))
+        self.assertFalse(dev.converted_to_license_id)
 
     def test_migration_releases_and_next_copy_claims(self):
         _inst, _order, dev = self._paid_dev_license()
