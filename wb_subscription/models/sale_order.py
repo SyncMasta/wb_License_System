@@ -173,10 +173,34 @@ class SaleOrder(models.Model):
         for order in self.filtered(lambda o: o.wb_is_license_sub and not o.plan_id):
             if order._wb_is_upsell():
                 continue
-            plan = order.order_line.product_id.filtered(
-                'wb_is_license_product').wb_default_subscription_plan_id[:1]
-            if plan:
-                order.plan_id = plan.id
+            license_products = order.order_line.product_id.filtered('wb_is_license_product')
+            plan = license_products.wb_default_subscription_plan_id[:1]
+            if not plan:
+                # Hier und nicht erst nach super(): Bei wiederkehrendem
+                # Produkt ohne Plan bricht Odoo 19 schon in super() mit einer
+                # allgemeinen Meldung ab, der Hinweis aufs Produkt kaeme nie an.
+                order._wb_raise_missing_plan(license_products[:1])
+            order.plan_id = plan.id
+
+    @api.model
+    def _wb_raise_missing_plan(self, missing):
+        """RedirectWarning: Lizenz-Produkt ohne Default-Subscription-Plan."""
+        raise RedirectWarning(
+            _("Lizenz-Produkt '%s' hat keinen Default-Subscription-Plan "
+              "konfiguriert. Ohne Plan kann keine Subscription erstellt "
+              "werden.\n\n"
+              "Bitte am Produkt unter Tab 'WB Lizenz' einen Plan setzen, "
+              "dann hier nochmal auf 'Bestätigen' klicken.")
+            % missing.display_name,
+            {
+                'type': 'ir.actions.act_window',
+                'res_model': 'product.template',
+                'res_id': missing.product_tmpl_id.id,
+                'views': [(False, 'form')],
+                'target': 'current',
+            },
+            _("Produkt öffnen"),
+        )
 
     def _wb_promote_to_subscription(self):
         """Setzt is_subscription + plan_id + Eckdaten bei Lizenz-Orders.
@@ -213,23 +237,7 @@ class SaleOrder(models.Model):
                 plans = license_lines.product_id.wb_default_subscription_plan_id
                 plan = plans[:1]
                 if not plan:
-                    missing = license_lines[0].product_id
-                    raise RedirectWarning(
-                        _("Lizenz-Produkt '%s' hat keinen Default-Subscription-Plan "
-                          "konfiguriert. Ohne Plan kann keine Subscription erstellt "
-                          "werden.\n\n"
-                          "Bitte am Produkt unter Tab 'WB Lizenz' einen Plan setzen, "
-                          "dann hier nochmal auf 'Bestätigen' klicken.")
-                        % missing.display_name,
-                        {
-                            'type': 'ir.actions.act_window',
-                            'res_model': 'product.template',
-                            'res_id': missing.product_tmpl_id.id,
-                            'views': [(False, 'form')],
-                            'target': 'current',
-                        },
-                        _("Produkt öffnen"),
-                    )
+                    order._wb_raise_missing_plan(license_lines[0].product_id)
                 order.plan_id = plan.id
             # is_subscription
             if not order.is_subscription:
