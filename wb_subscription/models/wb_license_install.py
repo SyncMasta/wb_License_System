@@ -210,11 +210,11 @@ class WbLicenseInstall(models.Model):
         index=True,
     )
 
-    _sql_constraints = [
-        ('install_unique',
-         'UNIQUE(product_code, domain, db_uuid)',
-         'Pro (Produkt-Code, Domain, DB-UUID) darf es nur einen Install-Eintrag geben.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
+    _install_unique = models.Constraint(
+        'UNIQUE(product_code, domain, db_uuid)',
+        'Pro (Produkt-Code, Domain, DB-UUID) darf es nur einen Install-Eintrag geben.',
+    )
 
     @api.depends('product_code', 'domain')
     def _compute_display_name(self):

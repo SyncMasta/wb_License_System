@@ -516,7 +516,7 @@ class WbRateLimitEntry(models.Model):
     ]
 
     @api.model
-    def check_and_increment(self, bucket_key, max_count, window_seconds):
+    def _check_and_increment(self, bucket_key, max_count, window_seconds):
         """Gibt True zurück wenn im Limit, False wenn überschritten.
         Verwendet SELECT FOR UPDATE für Atomicity."""
 ```

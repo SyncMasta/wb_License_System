@@ -7,6 +7,8 @@ Siehe docs/guides/security.md Layer 2 für Limits pro Endpoint.
 import logging
 from datetime import timedelta
 
+import psycopg2.errors
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
@@ -34,12 +36,12 @@ class WbRateLimitEntry(models.Model):
         help="Fenstergröße in Sekunden. window_start + window_seconds = Ablauf.",
     )
 
-    _sql_constraints = [
-        ('bucket_unique', 'UNIQUE(bucket_key)', 'Bucket-Key muss einzigartig sein.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint. Ohne Eindeutigkeit legten
+    # zwei gleichzeitige erste Anfragen zwei Buckets an und teilten sich das Limit.
+    _bucket_unique = models.Constraint('UNIQUE(bucket_key)', 'Bucket-Key muss einzigartig sein.')
 
     @api.model
-    def check_and_increment(self, bucket_key, endpoint, max_count, window_seconds):
+    def _check_and_increment(self, bucket_key, endpoint, max_count, window_seconds):
         """Atomarer Rate-Limit-Check.
 
         Returns:
@@ -58,13 +60,19 @@ class WbRateLimitEntry(models.Model):
         now = fields.Datetime.now()
 
         if row is None:
-            self.create({
-                'bucket_key': bucket_key,
-                'endpoint': endpoint,
-                'count': 1,
-                'window_start': now,
-                'window_seconds': window_seconds,
-            })
+            try:
+                with self.env.cr.savepoint():
+                    self.create({
+                        'bucket_key': bucket_key,
+                        'endpoint': endpoint,
+                        'count': 1,
+                        'window_start': now,
+                        'window_seconds': window_seconds,
+                    })
+            except psycopg2.errors.UniqueViolation:
+                # Eine gleichzeitige Anfrage hat den Bucket eben angelegt: jetzt gibt es ihn,
+                # der zweite Durchlauf zählt (mit Zeilensperre) dort weiter
+                return self._check_and_increment(bucket_key, endpoint, max_count, window_seconds)
             return True
 
         entry_id, current_count, window_start, current_window = row
@@ -122,7 +130,7 @@ class WbRateLimitEntry(models.Model):
         )
 
     @api.model
-    def get_limit_from_config(self, param_name, default_max, default_window):
+    def _get_limit_from_config(self, param_name, default_max, default_window):
         """Parst Rate-Limit-Config aus ir.config_parameter.
 
         Format: "<max>/<window>/<scope>" z.B. "5/3600/ip" oder "1/86400/email".

@@ -110,7 +110,7 @@ def _nonce_is_fresh(key, nonce):
     erste Aufruf wird angenommen, jeder weitere im Fenster abgelehnt. Der
     stündliche Cleanup-Cron räumt die Einträge mit ab.
     """
-    return request.env['wb.rate.limit.entry'].sudo().check_and_increment(
+    return request.env['wb.rate.limit.entry'].sudo()._check_and_increment(
         f"hmacnonce:{key}:{nonce}", 'hmac_nonce', 1, NONCE_WINDOW_SECONDS,
     )
 

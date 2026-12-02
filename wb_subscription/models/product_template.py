@@ -189,11 +189,11 @@ class ProductTemplate(models.Model):
              "Vertragsende ist universell der 31.12. (`_wb_compute_valid_to`).",
     )
 
-    _sql_constraints = [
-        ('wb_technical_code_unique',
-         'UNIQUE(wb_technical_code)',
-         'Technischer Produkt-Code muss einzigartig sein.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
+    _wb_technical_code_unique = models.Constraint(
+        'UNIQUE(wb_technical_code)',
+        'Technischer Produkt-Code muss einzigartig sein.',
+    )
 
     @api.constrains('wb_dev_of_tmpl_id', 'wb_technical_code', 'wb_is_license_product')
     def _check_wb_dev_product(self):

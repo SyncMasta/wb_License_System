@@ -357,11 +357,10 @@ class WbLicenseKey(models.Model):
         help="Wann ein Lookup-Match die Lizenz tatsaechlich gebunden hat.",
     )
 
-    _sql_constraints = [
-        ('name_unique', 'UNIQUE(name)', 'Lizenzschlüssel muss eindeutig sein.'),
-        ('instance_limit_positive', 'CHECK(instance_limit >= 1)',
-         'instance_limit muss mindestens 1 sein.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
+    _name_unique = models.Constraint('UNIQUE(name)', 'Lizenzschlüssel muss eindeutig sein.')
+    _instance_limit_positive = models.Constraint(
+        'CHECK(instance_limit >= 1)', 'instance_limit muss mindestens 1 sein.')
     _max_users_not_negative = models.Constraint(
         'CHECK(max_users >= 0)',
         'Max. Benutzer darf nicht negativ sein (0 = unbegrenzt).',
