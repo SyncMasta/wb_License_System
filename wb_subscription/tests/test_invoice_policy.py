@@ -169,6 +169,19 @@ class TestMigrationPlanAlignment(TransactionCase):
         variante = p_geteilt.product_variant_id
         preis_alt = pricelist._get_product_price(variante, 1.0, plan_id=geteilt.id)
         self.assertEqual(preis_alt, 290.0)
+        # Lizenzprodukt mit anderem (ausgerichtetem) Standardplan, aber Jahrespreis
+        # auf dem geteilten Plan (wie WB VoIP auf "Jaehrlich")
+        monat = self.env['sale.subscription.plan'].create({
+            'name': 'MIG Monat', 'billing_period_value': 1, 'billing_period_unit': 'month',
+            'billing_first_day': True})
+        p_regel = self.env['product.template'].create({
+            'name': 'MIG Regel', 'type': 'service', 'recurring_invoice': True,
+            'wb_is_license_product': True, 'wb_technical_code': 'MIGD',
+            'wb_default_subscription_plan_id': monat.id})
+        Item.create({'pricelist_id': pricelist.id, 'plan_id': geteilt.id,
+                     'applied_on': '0_product_variant', 'product_tmpl_id': p_regel.id,
+                     'product_id': p_regel.product_variant_id.id,
+                     'compute_price': 'fixed', 'fixed_price': 590.0})
 
         self._migration().migrate(self.env.cr, '19.0.2.16.0')
         self.env.invalidate_all()
@@ -178,6 +191,10 @@ class TestMigrationPlanAlignment(TransactionCase):
                          preis_alt, "Gleicher Abo-Preis auf altem und neuem Plan (K1).")
         self.assertFalse(Item.search_count([('plan_id', '=', kopie.id),
                                             ('product_tmpl_id', '=', plain.id)]))
+        self.assertEqual(pricelist._get_product_price(
+            p_regel.product_variant_id, 1.0, plan_id=kopie.id), 590.0,
+            "Jahrespreis eines Lizenzprodukts mit anderem Standardplan zieht mit.")
+        self.assertEqual(p_regel.wb_default_subscription_plan_id, monat)
 
         self.assertTrue(eigen.billing_first_day)
         self.assertEqual(p_eigen.wb_default_subscription_plan_id, eigen)
@@ -208,6 +225,8 @@ class TestMigrationPlanAlignment(TransactionCase):
         self.assertIn('Wir schicken Ihnen dann ein Angebot', str(v60.body_html))
         self.assertIn('Guten Tag', str(v60.body_html))
         self.assertIn('von Hand geändert', str(v30.body_html), "Eigene Texte bleiben.")
+        self.assertNotIn('Dezember', str(v60.with_context(lang='en_US').body_html),
+                         "Auch die Quellsprache en_US ist ersetzt.")
 
     def test_cron_leftovers_removed(self):
         cron = self.env['ir.cron'].create({

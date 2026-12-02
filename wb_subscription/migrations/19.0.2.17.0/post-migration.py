@@ -4,11 +4,11 @@ Dezember-Crons entfernen.
 1. Die eigene Anteilsrechnung entfaellt; Odoo rechnet die erste Rechnung ueber
    die Planoption ``billing_first_day`` („Align to Period Start“) anteilig bis
    zum Periodenende. Fuer jeden Plan, der als Standardplan an einem
-   Lizenzprodukt haengt:
+   Lizenzprodukt haengt oder Abo-Preise eines Lizenzprodukts traegt:
    - Option schon gesetzt: nichts zu tun.
-   - Plan wird nur von Lizenzprodukten bzw. Lizenzauftraegen genutzt: Option
-     setzen.
-   - Plan wird auch von anderen Auftraegen genutzt: nicht anfassen (deren
+   - Plan wird nur von Lizenzprodukten bzw. Lizenzauftraegen genutzt (keine
+     anderen Auftraege, keine Preisregeln anderer Produkte): Option setzen.
+   - Plan wird auch anderweitig genutzt: nicht anfassen (deren
      Abrechnung aenderte sich sonst), sondern eine Kopie „<Name> (Lizenz)“ mit
      Option anlegen, die Abo-Preisregeln der Lizenzprodukte mitkopieren und
      die Lizenzprodukte darauf umstellen.
@@ -32,68 +32,76 @@ from odoo import SUPERUSER_ID, api
 _logger = logging.getLogger(__name__)
 
 
-def _preisregeln_kopieren(env, plan, kopie, produkte):
-    """Abo-Preisregeln des alten Plans fuer die umgestellten Produkte kopieren.
-
-    ``subscription_rule_ids`` (product.pricelist.item mit plan_id) sind nicht
-    copy=True; ohne Kopie liefe die Kopie zu list_price. Mitgenommen werden
-    nur Regeln, die diese Produkte betreffen (Vorlage oder Variante), nicht
-    Regeln anderer Produkte auf demselben Plan.
-    """
-    Item = env['product.pricelist.item'].with_context(active_test=False)
-    regeln = Item.search([
+def _lizenzregeln(env, plan, lizenz):
+    """Abo-Preisregeln des Plans, die Lizenzprodukte betreffen."""
+    return env['product.pricelist.item'].with_context(active_test=False).search([
         ('plan_id', '=', plan.id),
         '|',
-        ('product_tmpl_id', 'in', produkte.ids),
-        ('product_id.product_tmpl_id', 'in', produkte.ids),
+        ('product_tmpl_id', 'in', lizenz.ids),
+        ('product_id.product_tmpl_id', 'in', lizenz.ids),
     ])
-    neu = Item.browse()
-    for regel in regeln:
-        neu |= regel.copy({'plan_id': kopie.id})
-    return neu
+
+
+def _plan_geteilt(env, plan, lizenz):
+    """Nutzt etwas ausser Lizenzprodukten den Plan? Dann darf er nicht
+    umgestellt werden, sonst aenderte sich dessen Abrechnung."""
+    if env['sale.order'].with_context(active_test=False).search_count([
+            ('plan_id', '=', plan.id), ('wb_is_license_sub', '=', False)], limit=1):
+        return True
+    alle = env['product.pricelist.item'].with_context(active_test=False).search([
+        ('plan_id', '=', plan.id)])
+    return bool(alle - _lizenzregeln(env, plan, lizenz))
 
 
 def _plaene_ausrichten(env):
+    """Plaene ausrichten, die Lizenzprodukte als Standardplan nutzen oder auf
+    denen Abo-Preise von Lizenzprodukten stehen (z. B. Jahrespreise einer
+    Lizenz auf dem allgemeinen Jahresplan). Geteilte Plaene bekommen eine
+    Kopie mit den Preisregeln der Lizenzprodukte (K1: plan.copy() kopiert
+    subscription_rule_ids nicht, sonst liefe die Kopie zu list_price)."""
     Template = env['product.template'].with_context(active_test=False)
-    lizenzprodukte = Template.search([
-        ('wb_is_license_product', '=', True),
-        ('wb_default_subscription_plan_id', '!=', False),
+    lizenz = Template.search([('wb_is_license_product', '=', True)])
+    Item = env['product.pricelist.item'].with_context(active_test=False)
+    regeln = Item.search([
+        ('plan_id', '!=', False),
+        '|',
+        ('product_tmpl_id', 'in', lizenz.ids),
+        ('product_id.product_tmpl_id', 'in', lizenz.ids),
     ])
-    for plan in lizenzprodukte.wb_default_subscription_plan_id:
+    plaene = lizenz.wb_default_subscription_plan_id | regeln.plan_id
+    for plan in plaene:
         if plan.billing_first_day:
             continue
+        standard = lizenz.filtered(lambda t: t.wb_default_subscription_plan_id == plan)
         if plan.billing_period_unit == 'week':
             _logger.warning(
-                "[wb_subscription] Migration 19.0.2.17.0: Wochenplan %s (ID %s) an "
+                "[wb_subscription] Migration 19.0.2.17.0: Wochenplan %s (ID %s) mit "
                 "Lizenzprodukten kann nicht ausgerichtet werden, bitte von Hand "
                 "einen Monats- oder Jahresplan waehlen.", plan.display_name, plan.id)
             continue
-        fremd = env['sale.order'].with_context(active_test=False).search_count([
-            ('plan_id', '=', plan.id), ('wb_is_license_sub', '=', False)])
-        produkte = lizenzprodukte.filtered(lambda t: t.wb_default_subscription_plan_id == plan)
-        if fremd:
-            kopie = plan.copy({'name': '%s (Lizenz)' % plan.name, 'billing_first_day': True})
-            # Name in jeder installierten Sprache, sonst stuende der englische
-            # Name auch in der deutschen Oberflaeche
-            sprachen = [code for code, _name in env['res.lang'].get_installed()]
-            kopie.update_field_translations('name', {
-                code: '%s (Lizenz)' % plan.with_context(lang=code).name for code in sprachen})
-            regeln = _preisregeln_kopieren(env, plan, kopie, produkte)
-            produkte.write({'wb_default_subscription_plan_id': kopie.id})
-            _logger.info(
-                "[wb_subscription] Migration 19.0.2.17.0: %d Preisregel(n) von Plan %s "
-                "auf %s kopiert: %s", len(regeln), plan.id, kopie.id, regeln.ids)
-            _logger.info(
-                "[wb_subscription] Migration 19.0.2.17.0: Plan %s (ID %s) wird von %d "
-                "anderen Auftraegen genutzt; Kopie %s (ID %s) mit „Align to Period "
-                "Start“ fuer Lizenzprodukte %s angelegt.", plan.display_name, plan.id,
-                fremd, kopie.display_name, kopie.id, produkte.ids)
-        else:
+        if not _plan_geteilt(env, plan, lizenz):
             plan.billing_first_day = True
             _logger.info(
                 "[wb_subscription] Migration 19.0.2.17.0: Plan %s (ID %s) auf „Align to "
-                "Period Start“ gestellt (Lizenzprodukte %s).", plan.display_name,
-                plan.id, produkte.ids)
+                "Period Start“ gestellt (Standardplan von %s).", plan.display_name,
+                plan.id, standard.ids)
+            continue
+        kopie = plan.copy({'name': '%s (Lizenz)' % plan.name, 'billing_first_day': True})
+        # Name in jeder installierten Sprache, sonst stuende der englische
+        # Name auch in der deutschen Oberflaeche
+        sprachen = [code for code, _name in env['res.lang'].get_installed()]
+        kopie.update_field_translations('name', {
+            code: '%s (Lizenz)' % plan.with_context(lang=code).name for code in sprachen})
+        neu = Item.browse()
+        for regel in _lizenzregeln(env, plan, lizenz):
+            neu |= regel.copy({'plan_id': kopie.id})
+        standard.write({'wb_default_subscription_plan_id': kopie.id})
+        _logger.info(
+            "[wb_subscription] Migration 19.0.2.17.0: Plan %s (ID %s) wird auch ausserhalb "
+            "der Lizenzen genutzt; Kopie %s (ID %s) mit „Align to Period Start“ angelegt, "
+            "%d Preisregel(n) kopiert %s, Standardplan umgestellt fuer %s.",
+            plan.display_name, plan.id, kopie.display_name, kopie.id, len(neu), neu.ids,
+            standard.ids)
 
 
 def _cron_reste_entfernen(env):
@@ -144,7 +152,9 @@ def _erinnerungen_anpassen(env):
             continue
         uebersetzungen = {}
         geaendert_von_hand = []
-        for code, _name in env['res.lang'].get_installed():
+        sprachen = ['en_US'] + [code for code, _name in env['res.lang'].get_installed()
+                                if code != 'en_US']
+        for code in sprachen:
             body = vorlage.with_context(lang=code).body_html or ''
             muster = re.compile(r'<p>\s*' + r'\s+'.join(map(re.escape, alt.split())) + r'\s*</p>')
             if muster.search(str(body)):
