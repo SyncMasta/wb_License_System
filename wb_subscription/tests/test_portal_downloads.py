@@ -89,7 +89,7 @@ class TestPortalDownloads(HttpCase):
                 'email': 'kunde@example.com',
                 'password': 'kunde-test-pw',
                 'partner_id': cls.partner.id,
-                'groups_id': [(6, 0, [cls.env.ref('base.group_portal').id])],
+                'group_ids': [(6, 0, [cls.env.ref('base.group_portal').id])],
             })
 
         cls.other_partner = cls.env['res.partner'].create({
