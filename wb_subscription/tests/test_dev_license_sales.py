@@ -23,17 +23,16 @@ class _DevSetup(_InstanceSetup):
     def _setup_dev(cls):
         cls._setup_license()
         cls.prod_tmpl = cls.license.product_id.product_tmpl_id
-        # invoice_policy ausdruecklich: Die Datenbank kann 'delivery' als
-        # Standard haben (s02), dann laesst Odoo die Zeile im Upsell weg.
-        cls.prod_tmpl.write({'list_price': 100.0, 'type': 'service',
-                             'invoice_policy': 'order'})
+        # invoice_policy bewusst nicht gesetzt: Lizenzprodukte bekommen
+        # 'order' als Standard, auch wenn die Datenbank 'delivery' vorgibt
+        # (s02). Sonst liesse Odoo die DEV-Zeile im Upsell weg.
+        cls.prod_tmpl.write({'list_price': 100.0, 'type': 'service'})
         cls.dev_tmpl = cls.env['product.template'].create({
             'name': 'INST DEV-Lizenz',
             'wb_is_license_product': True,
             'wb_dev_of_tmpl_id': cls.prod_tmpl.id,
             'list_price': 30.0,
             'type': 'service',
-            'invoice_policy': 'order',
         })
         cls.has_subscription = 'sale.subscription.plan' in cls.env
         if cls.has_subscription:

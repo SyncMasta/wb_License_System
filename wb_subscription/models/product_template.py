@@ -219,6 +219,13 @@ class ProductTemplate(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        for vals in vals_list:
+            # Lizenzen werden vorab abgerechnet. Ohne ausdruecklichen Wert
+            # gaelte der Datenbank-Standard (auf s02 'delivery'): Odoo laesst
+            # solche Zeilen aus Upsells weg und fakturiert Dienstleistungen
+            # erst nach gelieferter Menge.
+            if vals.get('wb_is_license_product') and 'invoice_policy' not in vals:
+                vals['invoice_policy'] = 'order'
         records = super().create(vals_list)
         for rec in records:
             if rec.wb_is_license_product and not rec.wb_mailing_list_id:
@@ -246,6 +253,12 @@ class ProductTemplate(models.Model):
                         and not rec.wb_mailing_list_id):
                     rec._wb_create_mailing_list()
         return res
+
+    @api.onchange('wb_is_license_product')
+    def _onchange_wb_is_license_product_invoice_policy(self):
+        """Form: Lizenzprodukte nach Bestellung abrechnen (siehe create)."""
+        if self.wb_is_license_product:
+            self.invoice_policy = 'order'
 
     def _wb_create_mailing_list(self):
         """Erzeugt eine neue mailing.list mit '[<CODE>] <Name>' und verlinkt sie.

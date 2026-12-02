@@ -13,7 +13,6 @@ Deckt:
 """
 import os
 from datetime import timedelta
-
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
