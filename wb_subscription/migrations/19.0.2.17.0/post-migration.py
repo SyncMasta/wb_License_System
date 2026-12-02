@@ -153,7 +153,14 @@ def _erinnerungen_anpassen(env):
             elif 'Dezember' in _norm(str(body)):
                 geaendert_von_hand.append(code)
         if uebersetzungen:
-            vorlage.update_field_translations('body_html', uebersetzungen)
+            # body_html ist termweise uebersetzt (html_translate): erst die
+            # Quellsprache schreiben, dann nur Sprachen, die danach noch den
+            # alten Satz zeigen (eigene Uebersetzung).
+            reihenfolge = sorted(uebersetzungen, key=lambda c: c != 'en_US')
+            for code in reihenfolge:
+                aktuell = str(vorlage.with_context(lang=code).body_html or '')
+                if code == 'en_US' or muster.search(aktuell):
+                    vorlage.with_context(lang=code).write({'body_html': uebersetzungen[code]})
             _logger.info("[wb_subscription] Migration 19.0.2.17.0: Vorlage %s angepasst (%s).",
                          xmlid, ', '.join(uebersetzungen))
         if geaendert_von_hand:
