@@ -408,6 +408,50 @@ class SaleOrder(models.Model):
 
             del activation_code
 
+    def _wb_renew_license_keys_from_invoice(self, invoice):
+        """Extend the license keys of this order for a paid renewal invoice.
+
+        Used for the yearly renewal invoices of
+        ``_cron_generate_renewal_invoices`` (no ``sale_line_ids``, see
+        ``account.move._wb_renewal_orders``). Unlike
+        ``_wb_issue_license_keys`` this does not treat a still running key as
+        mid-cycle: the invoice pays the year of its invoice date, so every key
+        of the invoiced products is extended to 31.12. of that year.
+
+        Idempotent: keys already valid until then stay untouched, so a second
+        payment event changes nothing. revoked/cancelled keys are skipped.
+        Never-activated keys whose activation window expired get a new code.
+        """
+        self.ensure_one()
+        from datetime import date
+        stichtag = invoice.invoice_date or invoice.date or fields.Date.context_today(self)
+        new_valid_to = date(stichtag.year, 12, 31)
+        Key = self.env['wb.license.key'].sudo()
+        products = self.env['product.product']
+        for line in invoice.invoice_line_ids:
+            if not line.product_id.wb_is_license_product or line.sale_line_ids:
+                continue
+            dev_of = line.product_id.product_tmpl_id.wb_dev_of_tmpl_id
+            # DEV-Keys laufen unter dem Produktivprodukt (#91).
+            products |= dev_of.product_variant_id if dev_of else line.product_id
+        keys = Key.search([
+            ('sale_order_id', '=', self.id),
+            ('product_id', 'in', products.ids),
+            ('state', 'in', ('issued', 'active', 'grace', 'expired')),
+        ])
+        for key in keys:
+            if key.valid_to and key.valid_to >= new_valid_to:
+                _logger.info(
+                    "[wb_subscription] Verlaengerung %s: Key %s gilt schon bis %s.",
+                    invoice.name, key.name, key.valid_to)
+                continue
+            key.action_renew(new_valid_to=new_valid_to)
+            if key.state == 'issued':
+                key._wb_reissue_activation_code()
+            _logger.info(
+                "[wb_subscription] Verlaengerung %s: Key %s bis %s verlaengert.",
+                invoice.name, key.name, new_valid_to)
+
     # -------------------------------------------------- Pro-Rata Erst-Rechnung
 
     def _create_invoices(self, grouped=False, final=False, date=None):

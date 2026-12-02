@@ -125,7 +125,43 @@ class AccountMove(models.Model):
             orders = move.invoice_line_ids.mapped('sale_line_ids.order_id')
             for order in orders:
                 order._wb_issue_license_keys()
+            # Verlaengerungsrechnungen aus dem Dezember-Cron haben keine
+            # sale_line_ids, nur invoice_origin (siehe _wb_renewal_orders).
+            for order in move._wb_renewal_orders() - orders:
+                order._wb_renew_license_keys_from_invoice(move)
         except Exception as e:
             _logger.exception(
                 "[wb_subscription] License-Issuance auf Rechnung %s "
                 "fehlgeschlagen: %s", move.name, e)
+
+    def _wb_renewal_orders(self):
+        """Return the license subscriptions a cron renewal invoice belongs to.
+
+        ``sale.order._cron_generate_renewal_invoices`` creates the yearly
+        renewal draft without ``sale_line_ids`` and links it to its order only
+        via ``invoice_origin`` (the order name). Linking the lines to the order
+        lines (or setting ``subscription_id``) would make Odoo count the
+        renewal as an invoiced subscription period (``qty_invoiced``,
+        ``next_invoice_date`` moved on posting) and interfere with Odoo's own
+        recurring invoicing. So the renewal is resolved here instead.
+
+        Only license lines without ``sale_line_ids`` count, and only license
+        orders of the same company and commercial partner.
+        """
+        self.ensure_one()
+        Order = self.env['sale.order']
+        if self.move_type != 'out_invoice' or not self.invoice_origin:
+            return Order
+        lines = self.invoice_line_ids.filtered(
+            lambda l: l.product_id.wb_is_license_product and not l.sale_line_ids)
+        if not lines:
+            return Order
+        names = [n.strip() for n in self.invoice_origin.split(',') if n.strip()]
+        orders = Order.sudo().search([
+            ('name', 'in', names),
+            ('company_id', '=', self.company_id.id),
+            ('wb_is_license_sub', '=', True),
+        ])
+        return orders.filtered(
+            lambda o: o.partner_id.commercial_partner_id == self.commercial_partner_id)
+
