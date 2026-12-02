@@ -1051,7 +1051,10 @@ class WbLicenseKey(models.Model):
             )
 
     def _add_to_product_newsletter(self, email, ip=None, user_agent=None):
-        """Trägt die Email in die Mailing-Liste ein, deren Name mit dem
+        """Trägt die Email in die Newsletter-Liste des Produkts ein.
+
+        Maßgeblich ist die am Produkt verknüpfte Liste (wb_mailing_list_id).
+        Nur ohne verknüpfte Liste gilt die erste Liste, deren Name mit dem
         Produkt-Code in eckigen Klammern beginnt (z. B. '[BITW] ...').
 
         Soft-Dependency: Wenn ``mass_mailing`` nicht installiert ist
@@ -1082,8 +1085,13 @@ class WbLicenseKey(models.Model):
             return False
 
         prefix = '[%s]' % self.product_code
-        mlist = MailingList.sudo().search(
-            [('name', '=like', prefix + '%'), ('active', '=', True)], limit=1)
+        # Die Liste am Produkt zuerst: Sonst entschiede bei mehreren Listen
+        # mit demselben Prefix die Sortierung nach Namen, wohin der Kontakt
+        # kommt, und das waere nicht die Liste der Service-Mails.
+        mlist = self.product_id.wb_mailing_list_id.sudo().filtered('active')
+        if not mlist:
+            mlist = MailingList.sudo().search(
+                [('name', '=like', prefix + '%'), ('active', '=', True)], limit=1)
         if not mlist:
             _logger.warning(
                 "[wb_subscription] Keine Mailing-Liste mit Prefix '%s' gefunden — "

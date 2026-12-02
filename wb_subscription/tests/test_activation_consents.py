@@ -6,8 +6,8 @@ Deckt:
 * activate_with_code loggt einen Audit-Event je Consent
 * refund_waiver_confirmed_at wird gesetzt + Event 'refund_waiver_confirmed'
 * Newsletter-Opt-In ohne mass_mailing → Event 'newsletter_optin_failed'
-* Newsletter-Opt-In mit mass_mailing → Contact wird zur [PRODUCT_CODE]-Liste
-  hinzugefügt
+* Newsletter-Opt-In mit mass_mailing → Contact wird zur Liste des Produkts
+  (wb_mailing_list_id, sonst [PRODUCT_CODE]-Liste) hinzugefügt
 * Newsletter-Opt-In ohne passende Liste → Event 'newsletter_optin_failed'
 """
 import os
@@ -137,9 +137,14 @@ class TestActivationConsents(TransactionCase):
         if 'mailing.list' not in self.env:
             self.skipTest("mass_mailing nicht installiert")
         MailingList = self.env['mailing.list']
-        # Liste mit Prefix [TEST] anlegen
-        mlist = MailingList.create({
-            'name': '[TEST] Test-Modul Updates',
+        # Seit dem Auto-Create hat das Produkt seine eigene Liste
+        # '[TEST] TEST Lizenz-Produkt'. Eine zweite Liste mit demselben
+        # Prefix darf den Kontakt nicht auf sich ziehen, auch wenn sie nach
+        # Namen vorne steht ('A' vor 'T').
+        mlist = self.product_template.wb_mailing_list_id
+        self.assertTrue(mlist, "Lizenz-Produkt muss eine Newsletter-Liste haben.")
+        other = MailingList.create({
+            'name': '[TEST] Allgemeine Updates',
             'is_public': False,
         })
         license, code = self._make_issued_license()
@@ -151,6 +156,7 @@ class TestActivationConsents(TransactionCase):
             [('email', '=ilike', 'news@kunde.de')], limit=1)
         self.assertTrue(contact)
         self.assertIn(mlist.id, contact.list_ids.ids)
+        self.assertNotIn(other.id, contact.list_ids.ids)
         license.invalidate_recordset()
         self.assertTrue(license.newsletter_optin_at)
         self.assertEqual(license.newsletter_optin_email, 'news@kunde.de')
