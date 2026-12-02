@@ -282,7 +282,9 @@ class SaleOrder(models.Model):
                                  action_renew verlängert valid_to, state wird 'active'.
         - issued, valid_to vorbei → Year-Rollover eines nie aktivierten Keys
                                  (der wird nie 'expired'): valid_to verlängert,
-                                 state bleibt 'issued'.
+                                 state bleibt 'issued'; ist das Aktivierungsfenster
+                                 abgelaufen, gibt es einen neuen Code samt Ticket
+                                 und Aktivierungs-Mail.
         - revoked/cancelled    → bewusst abgeschaltet, keine Auto-Reaktivierung.
         - kein Key vorhanden   → Initial-Sale, neuen Key erzeugen + Mails versenden.
 
@@ -334,6 +336,9 @@ class SaleOrder(models.Model):
                         self.name, existing.name, bool(existing.activated_at),
                         new_valid_to)
                     existing.action_renew(new_valid_to=new_valid_to)
+                    if issued_abgelaufen:
+                        # Fenster fuer den alten Code meist laengst zu
+                        existing._wb_reissue_activation_code()
                     continue
                 # revoked / cancelled → bewusst abgeschaltet
                 _logger.info(

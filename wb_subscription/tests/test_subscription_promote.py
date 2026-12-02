@@ -254,6 +254,70 @@ class TestSubscriptionPromote(TransactionCase):
         self.assertEqual(existing.state, 'issued')
         self.assertTrue(existing.last_renewal_date)
 
+    def test_year_rollover_unactivated_expired_window_reissues_code(self):
+        """W2: Jahreszahlung fuer einen nie aktivierten Key, dessen
+        Aktivierungsfenster abgelaufen ist: neuer Code, Fenster neu,
+        Erinnerungen zurueckgesetzt, altes Ticket gesperrt, neues Ticket."""
+        order = self._make_order()
+        old_code = self.gen.generate_activation_code()
+        existing = self._make_existing_key(
+            state='issued', valid_to=date(2025, 12, 31), sale_order_id=order.id)
+        Ticket = self.env['wb.activation.ticket'].sudo()
+        old_ticket = Ticket.create({
+            'license_id': existing.id, 'email': 'kunde@example.com',
+            'encrypted_code': self.gen.encrypt_code(old_code)})
+        existing.write({
+            'activation_hash': self.gen.hash_activation_code(old_code),
+            'activation_expires_at': fields.Datetime.now() - timedelta(days=200),
+            'notified_activation_7d_at': fields.Datetime.now() - timedelta(days=300),
+            'notified_activation_30d_at': fields.Datetime.now() - timedelta(days=280),
+        })
+        old_hash = existing.activation_hash
+
+        with patch.object(type(existing), '_send_template') as send:
+            order._wb_issue_license_keys()
+        existing.invalidate_recordset()
+        self.assertEqual(existing.state, 'issued')
+        self.assertGreater(existing.valid_to, date(2025, 12, 31))
+        self.assertNotEqual(existing.activation_hash, old_hash)
+        self.assertGreater(existing.activation_expires_at,
+                           fields.Datetime.now() + timedelta(days=89))
+        self.assertFalse(existing.notified_activation_7d_at)
+        self.assertFalse(existing.notified_activation_30d_at)
+        self.assertEqual(old_ticket.state, 'revoked')
+        self.assertFalse(old_ticket.encrypted_code)
+        new_ticket = Ticket.search([('license_id', '=', existing.id),
+                                    ('state', '=', 'pending')])
+        self.assertEqual(len(new_ticket), 1)
+        templates = [c.args[0] for c in send.call_args_list]
+        self.assertIn('wb_subscription.mail_template_activation_instructions', templates)
+
+        # Der neue Code aus dem Ticket aktiviert, der alte nicht.
+        new_code = self.gen.decrypt_code(new_ticket.encrypted_code)
+        self.assertNotEqual(new_code, old_code)
+        self.assertFalse(self.gen.verify_activation_code(old_code, existing.activation_hash))
+        self.assertTrue(self.gen.verify_activation_code(new_code, existing.activation_hash))
+
+        # Zweite Zahlung im selben Jahr: kein weiterer Code, kein Ticket.
+        hash_after = existing.activation_hash
+        order._wb_issue_license_keys()
+        existing.invalidate_recordset()
+        self.assertEqual(existing.activation_hash, hash_after)
+        self.assertEqual(Ticket.search_count([('license_id', '=', existing.id)]), 2)
+
+        # Erinnerungen beginnen mit dem neuen Fenster von vorn, auch wenn der
+        # Key selbst schon ueber ein Jahr alt ist.
+        self.env.cr.execute(
+            "UPDATE wb_license_key SET create_date = %s WHERE id = %s",
+            (fields.Datetime.now() - timedelta(days=400), existing.id))
+        existing.invalidate_recordset(['create_date'])
+        Key = type(existing)
+        with patch.object(Key, '_send_template'), patch.object(Key, '_send_telegram'):
+            self.env['wb.license.key']._cron_send_activation_reminders()
+        existing.invalidate_recordset()
+        self.assertFalse(existing.notified_activation_30d_at)
+        self.assertFalse(existing.notified_activation_7d_at)
+
     def test_idempotency_issued_within_term_skips(self):
         # Gegenstueck: laufender, nicht aktivierter Key = Mid-Cycle
         order = self._make_order()

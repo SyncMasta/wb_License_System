@@ -1311,6 +1311,55 @@ class WbLicenseKey(models.Model):
     # DEV-Lizenz: Upgrade und Umzug (DECISIONS.md #91-93)
     # ----------------------------------------
 
+    def _wb_reissue_activation_code(self):
+        """Issue a fresh activation code when the activation window expired.
+
+        Only for never-activated keys (state 'issued'). Same mechanism as the
+        first issuance in sale.order._wb_issue_license_keys: the code exists
+        only in RAM, is stored as bcrypt hash on the key and Fernet-encrypted
+        on a new portal ticket; the activation mail carries the portal link,
+        never the code. Open tickets with the old code are revoked.
+        Idempotent: does nothing while the current window is still open.
+
+        :return: True if a new code was issued.
+        """
+        self.ensure_one()
+        now = fields.Datetime.now()
+        if self.state != 'issued' or self.activated_at:
+            return False
+        if self.activation_expires_at and self.activation_expires_at >= now:
+            return False
+        gen = self.env['wb.key.generator'].sudo()
+        Ticket = self.env['wb.activation.ticket'].sudo()
+        grace_days = self.product_id.wb_activation_grace_days or 90
+
+        Ticket.search([
+            ('license_id', '=', self.id),
+            ('state', 'in', ('pending', 'awaiting_otp', 'code_revealed')),
+        ]).write({'state': 'revoked', 'encrypted_code': False,
+                  'current_otp_hash': False})
+
+        activation_code = gen.generate_activation_code()
+        self.sudo().write({
+            'activation_hash': gen.hash_activation_code(activation_code),
+            'activation_expires_at': now + timedelta(days=grace_days),
+            'notified_activation_7d_at': False,
+            'notified_activation_30d_at': False,
+        })
+        Ticket.create({
+            'license_id': self.id,
+            'email': self.partner_id.email or '',
+            'encrypted_code': gen.encrypt_code(activation_code),
+        })
+        del activation_code
+        self.env['wb.license.event'].log_event(
+            self, 'key_generated', details={'reason': 'activation_code_reissued'})
+        self._send_template('wb_subscription.mail_template_activation_instructions')
+        _logger.info(
+            "[wb_subscription] Neuer Aktivierungscode fuer %s (Fenster bis %s).",
+            self.name, self.activation_expires_at)
+        return True
+
     def _dev_order_line(self):
         """Die DEV-Zeile im Abo dieser DEV-Lizenz."""
         self.ensure_one()
@@ -1610,7 +1659,14 @@ class WbLicenseKey(models.Model):
         for rec in candidates:
             if not rec.create_date:
                 continue
-            age = now - rec.create_date
+            # Ab Beginn des aktuellen Aktivierungsfensters zaehlen: Nach einem
+            # neuen Code (_wb_reissue_activation_code) beginnen die Erinnerungen
+            # von vorn, statt sofort "30 Tage offen" zu melden.
+            start = rec.create_date
+            if rec.activation_expires_at:
+                grace_days = rec.product_id.wb_activation_grace_days or 90
+                start = max(start, rec.activation_expires_at - timedelta(days=grace_days))
+            age = now - start
 
             if age >= timedelta(days=30) and not rec.notified_activation_30d_at:
                 rec._send_template('wb_subscription.mail_template_activation_reminder_30d')
