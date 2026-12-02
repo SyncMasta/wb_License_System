@@ -95,12 +95,15 @@ fi
 
 # 2. Code des Branches in eigenem Worktree
 git -C "$SRC" fetch -q origin || exit 1
+# Der Worktree gehoert odoo19 (chown unten), git laeuft als root: ohne
+# safe.directory bricht git ab Lauf 2 mit "dubious ownership" ab
+GIT_WT="git -c safe.directory=$WT -C $WT"
 if [ -d "$WT" ]; then
-    git -C "$WT" checkout -q --detach "origin/$BRANCH" || exit 1
+    $GIT_WT checkout -q --detach "origin/$BRANCH" || exit 1
 else
     git -C "$SRC" worktree add -q --detach "$WT" "origin/$BRANCH" || exit 1
 fi
-echo "Stand: $(git -C "$WT" log --oneline -1)"
+echo "Stand: $($GIT_WT log --oneline -1)"
 find "$WT" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 chown -R odoo19:odoo19 "$WT"
 
