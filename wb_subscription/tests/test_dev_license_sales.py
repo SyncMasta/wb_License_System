@@ -41,6 +41,7 @@ class _DevSetup(_InstanceSetup):
                 'name': 'Monthly INST',
                 'billing_period_value': 1,
                 'billing_period_unit': 'month',
+                'billing_first_day': True,  # Pflicht fuer Lizenzplaene (#106)
             })
             for tmpl in (cls.prod_tmpl, cls.dev_tmpl):
                 tmpl.write({
@@ -230,6 +231,29 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         anlegen.assert_not_called()
         self.assertIn('nach Bestellung', str(cm.exception))
         self.assertFalse(dev.converted_to_license_id)
+
+    def test_upsell_invoice_payment_converts(self):
+        """W3: Upsell-Rechnung DEV -> Produktiv ueber das Zahlungsregister
+        bezahlt → Umwandlung (ohne direkten Aufruf von _wb_issue_license_keys)."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        _inst, order, dev = self._paid_dev_license()
+        order.action_confirm()
+        today = fields.Date.today()
+        order.write({'start_date': today - timedelta(days=10),
+                     'next_invoice_date': today + timedelta(days=20)})
+        upsell = self.env['sale.order'].browse(dev.action_upgrade_to_production()['res_id'])
+        upsell.action_confirm()
+        move = upsell._create_invoices()
+        move.action_post()
+        self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=move.ids).create({})._create_payments()
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        prod = dev.converted_to_license_id
+        self.assertTrue(prod)
+        self.assertEqual(dev.state, 'cancelled')
+        self.assertEqual(prod.sale_order_id, order)
+        self.assertTrue(move.wb_license_extended)
 
     def test_paid_dev_subscription_invoice_sets_period(self):
         """DEV-Zeile auf der Abo-Rechnung: Key unter dem Produktivprodukt bis

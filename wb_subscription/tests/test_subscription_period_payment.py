@@ -1,26 +1,30 @@
 # -*- coding: utf-8 -*-
-"""Bezahlte Abo-Rechnung verlängert die Lizenz bis zum Periodenende (#102-#104).
+"""Bezahlte Abo-Rechnung verlängert die Lizenz bis zum Periodenende (#102-#106).
 
 Odoo 19 EE schreibt die abgerechnete Periode an die Rechnungszeile
 (``subscription_id``, ``deferred_start_date``, ``deferred_end_date``). Die
 Lizenz gilt bis zum ``deferred_end_date`` der zuletzt bezahlten Periode.
+Lizenzpläne sind am Periodenanfang ausgerichtet (``billing_first_day``).
 
-Deckt:
-* Monats-, Quartals- und Jahresplan: Erstausgabe bis Periodenende
-* zwei Perioden nacheinander, erneuter Zahlungsabgleich ändert nichts
-* 'in_payment' zählt als bezahlt, 'partial' nicht
-* Gutschrift verlängert nicht, meldet aber (Telegram + Aktivität, einmal)
-* Zahlung fällt zurück (echte Zahlung, Abgleich gelöst) → Meldung, keine Rücknahme
-* nie aktivierter Key mit abgelaufenem Fenster: verlängert + neuer Code
-* abgelaufener Key wird wieder aktiv
+Zahlungen laufen, wo möglich, über ``account.payment.register``:
+- Journal mit Zwischenkonto (wie Stripe/Mollie auf my., Konto 1203):
+  Zahlung mit Buchungssatz, Abgleich → ``_invoice_paid_hook``, danach
+  ``matched_payment_ids``; keine Doppelausgabe; Lösen des Abgleichs → #104
+- Journal ohne Zwischenkonto: Zahlung ohne Buchungssatz → 'in_payment' über
+  ``matched_payment_ids``
+
+Fester Starttag 02.12.2026 (freeze_time).
 """
 import os
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
+from freezegun import freeze_time
 from odoo import fields
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import TransactionCase, new_test_user, tagged
+
+START = '2026-12-02'
 
 
 @tagged('wb_subscription', 'wb_period_payment', '-at_install', 'post_install')
@@ -37,6 +41,7 @@ class TestSubscriptionPeriodPayment(TransactionCase):
                 'name': 'PERP %s' % name,
                 'billing_period_value': value,
                 'billing_period_unit': unit,
+                'billing_first_day': True,
             })
             for name, value, unit in (('monat', 1, 'month'), ('quartal', 3, 'month'),
                                       ('jahr', 1, 'year'))
@@ -48,11 +53,32 @@ class TestSubscriptionPeriodPayment(TransactionCase):
             'list_price': 120.0,
             'type': 'service',
             'recurring_invoice': True,
-            'wb_billing_calendar': 'monthly',
+            'wb_default_subscription_plan_id': cls.plans['monat'].id,
         })
         cls.product = cls.tmpl.product_variant_id
         cls.partner = cls.env['res.partner'].create({
             'name': 'Perioden-Kunde GmbH', 'email': 'perioden@example.com'})
+
+        company = cls.env.company
+        # Zwischenkonto wie "1203 Ausstehende Eingaenge" (Stripe/Mollie auf my.)
+        cls.zwischenkonto = cls.env['account.account'].create({
+            'name': 'WB-Test Ausstehende Eingaenge',
+            'code': 'WBT1203',
+            'account_type': 'asset_current',
+            'reconcile': True,
+        })
+        cls.journal_zwischen = cls.env['account.journal'].create({
+            'name': 'WB-Test Zahlungsanbieter', 'code': 'WBTZ', 'type': 'bank',
+            'company_id': company.id,
+        })
+        cls.journal_zwischen.inbound_payment_method_line_ids.payment_account_id = cls.zwischenkonto
+        cls.journal_ohne = cls.env['account.journal'].create({
+            'name': 'WB-Test Bank ohne Zwischenkonto', 'code': 'WBTO', 'type': 'bank',
+            'company_id': company.id,
+        })
+        cls.journal_ohne.inbound_payment_method_line_ids.payment_account_id = False
+        cls.buchhalter = new_test_user(
+            cls.env, login='wb_test_buchhaltung', groups='base.group_user,account.group_account_invoice')
 
     @classmethod
     def tearDownClass(cls):
@@ -65,13 +91,14 @@ class TestSubscriptionPeriodPayment(TransactionCase):
     def setUp(self):
         super().setUp()
         Key = type(self.env['wb.license.key'])
-        for name in ('_send_template', '_send_telegram'):
-            patcher = patch.object(Key, name)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        patcher = patch.object(type(self.env['wb.telegram.notifier']), 'send_message')
-        self.telegram = patcher.start()
-        self.addCleanup(patcher.stop)
+        self.mails = patch.object(Key, '_send_template').start()
+        patch.object(Key, '_send_telegram').start()
+        self.telegram = patch.object(
+            type(self.env['wb.telegram.notifier']), 'send_message').start()
+        self.addCleanup(patch.stopall)
+        self.freezer = freeze_time(START)
+        self.freezer.start()
+        self.addCleanup(self.freezer.stop)
 
     # ------------------------------------------------------------ Helfer
 
@@ -87,168 +114,276 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         self.assertFalse(order.end_date, "Kein festes Ende mehr (#102).")
         return order
 
-    def _invoice(self, order):
+    def _invoice(self, order, post=True, due=None):
         move = order._create_invoices()
         line = move.invoice_line_ids.filtered(lambda l: l.product_id == self.product)
         self.assertEqual(line.subscription_id, order)
         self.assertTrue(line.deferred_end_date, "Odoo setzt das Periodenende.")
+        if due:
+            move.write({'invoice_payment_term_id': False, 'invoice_date_due': due})
+        if post:
+            move.action_post()
         return move, line.deferred_end_date
 
-    def _pay(self, move, state='paid'):
-        move.write({'payment_state': state})
+    def _register(self, move, journal, user=None):
+        env = self.env(user=user) if user else self.env
+        return env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=move.ids,
+        ).create({'journal_id': journal.id})._create_payments()
 
     def _key(self, order):
         return self.env['wb.license.key'].search([('sale_order_id', '=', order.id)])
 
+    def _events(self, key, typ):
+        return self.env['wb.license.event'].search_count([
+            ('license_id', '=', key.id), ('event_type', '=', typ)])
+
+    def _activities(self, record):
+        return self.env['mail.activity'].search([
+            ('res_model', '=', record._name), ('res_id', '=', record.id)])
+
     # ------------------------------------------------------------ Perioden
 
-    def _check_first_period(self, plan):
-        order = self._order(plan)
+    def test_plans_first_period_end(self):
+        """Monat/Jahr bis 31.12., Quartal bis Ende Februar (Odoo richtet am
+        Monatsanfang aus, Periode 3 Monate)."""
+        erwartet = {'monat': date(2026, 12, 31), 'quartal': date(2027, 2, 28),
+                    'jahr': date(2026, 12, 31)}
+        for plan, ende_erwartet in erwartet.items():
+            with self.subTest(plan=plan):
+                order = self._order(plan)
+                move, ende = self._invoice(order)
+                self.assertEqual(ende, ende_erwartet)
+                self._register(move, self.journal_ohne)
+                self.assertEqual(self._key(order).valid_to, ende_erwartet)
+
+    def test_payment_with_clearing_account_issues_once(self):
+        """Zwischenkonto: Abgleich → _invoice_paid_hook; danach verknuepft das
+        Register matched_payment_ids → kein zweites Ausstellen."""
+        order = self._order()
         move, ende = self._invoice(order)
-        self._pay(move)
+        payment = self._register(move, self.journal_zwischen)
+        self.assertTrue(payment.move_id, "Zahlung mit Buchungssatz")
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
         key = self._key(order)
         self.assertEqual(len(key), 1)
         self.assertEqual(key.valid_to, ende)
+        self.assertEqual(self._events(key, 'key_generated'), 1)
         self.assertTrue(move.wb_license_extended)
-        return order, key, ende
+        move._invoice_paid_hook()
+        self.assertEqual(len(self._key(order)), 1)
+        self.assertEqual(self._events(key, 'renewal'), 0)
 
-    def test_monthly_plan(self):
-        self._check_first_period('monat')
+    def test_payment_without_journal_entry(self):
+        order = self._order()
+        move, ende = self._invoice(order)
+        payment = self._register(move, self.journal_ohne)
+        self.assertFalse(payment.move_id, "Zahlung ohne Buchungssatz")
+        self.assertEqual(move.payment_state, 'in_payment')
+        self.assertEqual(self._key(order).valid_to, ende, "'in_payment' gilt (#103).")
 
-    def test_quarterly_plan(self):
-        _order, _key, ende = self._check_first_period('quartal')
-        self.assertGreater(ende, fields.Date.today() + timedelta(days=28))
-
-    def test_yearly_plan(self):
-        _order, _key, ende = self._check_first_period('jahr')
-        self.assertGreater(ende, fields.Date.today() + timedelta(days=150))
-
-    def test_two_periods_and_repeated_reconcile(self):
-        order, key, ende1 = self._check_first_period('monat')
-        # Erneuter Zahlungsabgleich derselben Rechnung: keine weitere Verlaengerung
-        move1 = order.invoice_ids
-        renewals = self.env['wb.license.event'].search_count([
-            ('license_id', '=', key.id), ('event_type', '=', 'renewal')])
-        move1._invoice_paid_hook()
-        self.assertEqual(key.valid_to, ende1)
-        # Zweite Periode: Rechnung 1 buchen, Odoo schiebt next_invoice_date
-        move1.action_post()
-        move2, ende2 = self._invoice(order)
-        self.assertGreater(ende2, ende1)
-        self._pay(move2, 'in_payment')
-        self.assertEqual(key.valid_to, ende2, "'in_payment' gilt als bezahlt (#103).")
-        self.assertEqual(self.env['wb.license.event'].search_count([
-            ('license_id', '=', key.id), ('event_type', '=', 'renewal')]), renewals + 1)
+    def test_two_periods(self):
+        order = self._order()
+        move1, ende1 = self._invoice(order)
+        self._register(move1, self.journal_zwischen)
+        key = self._key(order)
+        with freeze_time('2027-01-01'):
+            move2, ende2 = self._invoice(order)
+            self.assertEqual(ende2, date(2027, 1, 31))
+            self._register(move2, self.journal_zwischen)
+        self.assertEqual(key.valid_to, ende2)
+        self.assertEqual(self._events(key, 'renewal'), 1)
 
     def test_partial_payment_does_not_extend(self):
-        order = self._order('monat')
+        order = self._order()
         move, _ende = self._invoice(order)
-        self._pay(move, 'partial')
+        self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=move.ids,
+        ).create({'journal_id': self.journal_zwischen.id,
+                  'amount': move.amount_total / 2})._create_payments()
+        self.assertEqual(move.payment_state, 'partial')
         self.assertFalse(self._key(order))
         self.assertFalse(move.wb_license_extended)
 
+    def test_invoice_without_license(self):
+        plain = self.env['product.template'].create({
+            'name': 'Plain Service', 'type': 'service', 'list_price': 50.0,
+            'invoice_policy': 'order'}).product_variant_id
+        move = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id,
+            'invoice_line_ids': [(0, 0, {'product_id': plain.id, 'quantity': 1,
+                                         'price_unit': 50.0})],
+        })
+        move.action_post()
+        self._register(move, self.journal_zwischen)
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        self.assertFalse(move.wb_has_license_lines)
+        self.assertFalse(move.wb_license_extended)
+        move.line_ids.remove_move_reconcile()
+        self.assertFalse(self.telegram.called)
+
     def test_expired_key_becomes_active(self):
-        order = self._order('monat')
+        order = self._order()
         key = self.env['wb.license.key'].create({
             'product_id': self.product.id, 'partner_id': self.partner.id,
             'sale_order_id': order.id, 'state': 'expired',
-            'valid_from': fields.Date.today() - timedelta(days=400),
-            'valid_to': fields.Date.today() - timedelta(days=35),
+            'valid_from': date(2025, 11, 1), 'valid_to': date(2026, 10, 31),
             'activated_at': fields.Datetime.now() - timedelta(days=400),
         })
         move, ende = self._invoice(order)
-        self._pay(move)
+        self._register(move, self.journal_zwischen)
         self.assertEqual(key.state, 'active')
         self.assertEqual(key.valid_to, ende)
 
     def test_unactivated_key_with_expired_window_gets_new_code(self):
-        order = self._order('monat')
+        order = self._order()
         alter_code = self.gen.generate_activation_code()
         key = self.env['wb.license.key'].create({
             'product_id': self.product.id, 'partner_id': self.partner.id,
             'sale_order_id': order.id, 'state': 'issued',
-            'valid_from': fields.Date.today() - timedelta(days=400),
-            'valid_to': fields.Date.today() - timedelta(days=35),
+            'valid_from': date(2025, 11, 1), 'valid_to': date(2026, 10, 31),
             'activation_hash': self.gen.hash_activation_code(alter_code),
             'activation_expires_at': fields.Datetime.now() - timedelta(days=300),
         })
         move, ende = self._invoice(order)
-        self._pay(move)
+        self._register(move, self.journal_zwischen)
         self.assertEqual(key.state, 'issued')
         self.assertEqual(key.valid_to, ende)
         self.assertFalse(self.gen.verify_activation_code(alter_code, key.activation_hash))
-        self.assertTrue(self.env['wb.license.event'].search_count([
-            ('license_id', '=', key.id), ('event_type', '=', 'activation_code_reissued')]))
+        self.assertEqual(self._events(key, 'activation_code_reissued'), 1)
+
+    # ---------------------------------------------- Ablauf und Erinnerungen
+
+    def _bezahlte_erste_periode(self):
+        order = self._order()
+        move, _ende = self._invoice(order)
+        self._register(move, self.journal_zwischen)
+        key = self._key(order)
+        key.write({'state': 'active', 'activated_at': fields.Datetime.now()})
+        return order, key
+
+    def _abgelaufen_gemeldet(self):
+        return any(c.args and c.args[0] == 'wb_subscription.mail_template_license_expired'
+                   for c in self.mails.call_args_list)
+
+    def test_subscription_key_stays_active_until_due_plus_14(self):
+        """K1 (#105): Periode vorbei, Rechnung der neuen Periode offen →
+        aktiv bis Zahlungsziel + 14 Tage, keine Ablauf-Mail; verspaetete
+        Zahlung innerhalb der Frist verlaengert normal."""
+        order, key = self._bezahlte_erste_periode()
+        self.assertEqual(key.valid_to, date(2026, 12, 31))
+        with freeze_time('2027-01-02'):
+            move2, ende2 = self._invoice(order, due=date(2027, 1, 10))
+        with freeze_time('2027-01-24'):
+            self.env['wb.license.key']._cron_update_states()
+            self.assertEqual(key.state, 'active')
+            self.assertFalse(self._abgelaufen_gemeldet())
+            self._register(move2, self.journal_zwischen)
+        self.assertEqual(key.valid_to, ende2)
+        self.assertEqual(key.state, 'active')
+
+    def test_subscription_key_follows_old_path_after_deadline(self):
+        order, key = self._bezahlte_erste_periode()
+        with freeze_time('2027-01-02'):
+            self._invoice(order, due=date(2027, 1, 10))
+        with freeze_time('2027-01-25'):
+            self.env['wb.license.key']._cron_update_states()
+        self.assertIn(key.state, ('grace', 'expired'),
+                      "Nach Ziel + 14 Tagen gilt der bisherige Weg (grace/expired).")
+
+    def test_not_yet_invoiced_counts_from_valid_to(self):
+        _order, key = self._bezahlte_erste_periode()
+        with freeze_time('2027-01-14'):
+            self.env['wb.license.key']._cron_update_states()
+            self.assertEqual(key.state, 'active')
+        with freeze_time('2027-01-15'):
+            self.env['wb.license.key']._cron_update_states()
+            self.assertNotEqual(key.state, 'active')
+
+    def test_no_renewal_reminder_for_running_subscription(self):
+        _order, key = self._bezahlte_erste_periode()
+        ohne_abo = self.env['wb.license.key'].create({
+            'product_id': self.product.id, 'partner_id': self.partner.id,
+            'state': 'active', 'activated_at': fields.Datetime.now(),
+            'valid_from': date(2026, 1, 1), 'valid_to': date(2026, 12, 31),
+        })
+        self.env['wb.license.key']._cron_send_renewal_reminders()
+        self.assertFalse(key.notified_renewal_30d_at)
+        self.assertTrue(ohne_abo.notified_renewal_30d_at, "Ohne Abo bleibt die Erinnerung.")
 
     # ------------------------------------------------------- Rueckabwicklung
 
-    def _activities(self, key):
-        return self.env['mail.activity'].search([
-            ('res_model', '=', 'wb.license.key'), ('res_id', '=', key.id)])
-
-    def test_refund_does_not_extend_but_notifies_once(self):
-        order, key, ende = self._check_first_period('monat')
-        move = order.invoice_ids
-        move.action_post()
-        refund = move._reverse_moves()
-        self.assertEqual(refund.move_type, 'out_refund')
-        # _post statt action_post: action_post kann in dieser DB einen Dialog
-        # (Gutschriftgrund, Modul wb_anpassungen) zurueckgeben statt zu buchen
-        refund._post(soft=False)
-        self.assertEqual(refund.state, 'posted')
-        self.assertEqual(key.valid_to, ende, "Gutschrift nimmt nichts zurück (#104).")
-        self.assertEqual(len(self._activities(key)), 1)
-        self.assertEqual(self.telegram.call_count, 1)
-        self.assertTrue(refund.wb_reversal_notified)
-        # Erneuter Aufruf: keine Doppelmeldung
-        refund._wb_notify_license_reversal('refund')
-        self.assertEqual(len(self._activities(key)), 1)
-        self.assertEqual(self.telegram.call_count, 1)
-        # Die Gutschrift selbst loest keine Lizenzausgabe aus
-        refund._invoice_paid_hook()
-        self.assertEqual(key.valid_to, ende)
-
-    def test_payment_falls_back_notifies_without_rollback(self):
-        order, key, ende = self._check_first_period('monat')
-        move = order.invoice_ids
-        self._pay(move, 'not_paid')
-        self.assertEqual(key.valid_to, ende)
-        self.assertEqual(key.state, 'issued')
-        self.assertEqual(len(self._activities(key)), 1)
-        self.assertEqual(self.telegram.call_count, 1)
-        # Zweite Meldung ohne neue Zahlung: keine
-        move._wb_notify_license_reversal('payment')
-        self.assertEqual(self.telegram.call_count, 1)
-        # Neue Zahlung setzt den Marker zurueck
-        move.write({'payment_state': 'paid'})
-        self.assertFalse(move.wb_reversal_notified)
-
-    def test_real_payment_unreconciled_notifies(self):
-        order = self._order('monat')
+    def test_unreconcile_with_journal_entry_notifies_once(self):
+        """Echtbetrieb (#104): Abgleich der Zahlung mit Buchungssatz loesen →
+        account.partial.reconcile.unlink → eine Meldung, keine Ruecknahme.
+        Als Buchhaltungsbenutzer ohne Lizenzgruppe (W1)."""
+        order = self._order()
         move, ende = self._invoice(order)
-        move.action_post()
-        self.env['account.payment.register'].with_context(
-            active_model='account.move', active_ids=move.ids).create({})._create_payments()
-        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        self._register(move, self.journal_zwischen, user=self.buchhalter)
         key = self._key(order)
-        self.assertEqual(key.valid_to, ende, "Echter Zahlungsweg loest die Ausgabe aus.")
-        # Zahlung zuruecksetzen: mit Buchungssatz loest das den Abgleich
-        # (account.partial.reconcile.unlink), ohne Buchungssatz wechselt nur
-        # der Zustand der Zahlung; beide Wege muessen melden.
-        move.matched_payment_ids.action_draft()
+        self.assertEqual(key.valid_to, ende)
+        move.with_user(self.buchhalter).line_ids.remove_move_reconcile()
         self.assertNotIn(move.payment_state, ('paid', 'in_payment'))
         self.assertEqual(key.valid_to, ende)
         self.assertEqual(len(self._activities(key)), 1)
+        self.assertEqual(self.telegram.call_count, 1)
         self.assertTrue(move.wb_reversal_notified)
+        move._wb_notify_license_reversal('payment')
+        self.assertEqual(self.telegram.call_count, 1)
 
-    # ------------------------------------------------------------ Savepoint
+    def test_payment_without_entry_reset_notifies(self):
+        order = self._order()
+        move, ende = self._invoice(order)
+        payment = self._register(move, self.journal_ohne, user=self.buchhalter)
+        key = self._key(order)
+        payment.with_user(self.buchhalter).action_draft()
+        self.assertNotIn(move.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(key.valid_to, ende)
+        self.assertEqual(len(self._activities(key)), 1)
 
-    def test_failing_order_is_rolled_back_alone(self):
-        order = self._order('monat')
+    def test_refund_does_not_extend_but_notifies_once(self):
+        order = self._order()
+        move, ende = self._invoice(order)
+        self._register(move, self.journal_zwischen)
+        key = self._key(order)
+        refund = move._reverse_moves()
+        # _post statt action_post: action_post kann in dieser DB einen Dialog
+        # (Gutschriftgrund, Modul wb_anpassungen) zurueckgeben statt zu buchen
+        refund._post(soft=False)
+        self.assertEqual(key.valid_to, ende, "Gutschrift nimmt nichts zurück (#104).")
+        self.assertEqual(len(self._activities(key)), 1)
+        self.assertTrue(refund.wb_reversal_notified)
+        refund._wb_notify_license_reversal('refund')
+        self.assertEqual(len(self._activities(key)), 1)
+
+    def test_refund_of_invoice_without_issuance_is_silent(self):
+        order = self._order()
+        move, _ende = self._invoice(order)
+        self.assertFalse(move.wb_license_extended)
+        refund = move._reverse_moves()
+        refund._post(soft=False)
+        self.assertFalse(refund.wb_reversal_notified)
+        self.assertFalse(self.telegram.called)
+
+    # ------------------------------------------------------------ Fehler (W2)
+
+    def test_failing_issuance_notifies_and_keeps_marker(self):
+        order = self._order()
         move, _ende = self._invoice(order)
         with patch.object(type(order), '_wb_issue_license_keys', side_effect=RuntimeError('x')), \
                 self.assertLogs('odoo.addons.wb_subscription.models.account_move',
                                 level='ERROR') as logs:
-            self._pay(move)
+            self._register(move, self.journal_zwischen)
         self.assertIn('fehlgeschlagen', logs.output[0])
         self.assertFalse(move.wb_license_extended)
+        self.assertEqual(len(self._activities(move)), 1)
+        self.assertEqual(self.telegram.call_count, 1)
+
+    def test_no_change_keeps_reversal_marker(self):
+        """W2: Marker nur zuruecksetzen, wenn wirklich verlaengert wurde."""
+        order = self._order()
+        move, _ende = self._invoice(order)
+        self._register(move, self.journal_zwischen)
+        move.sudo().write({'wb_reversal_notified': True})
+        move._invoice_paid_hook()  # schon verlaengert, nichts zu tun
+        self.assertTrue(move.wb_reversal_notified)

@@ -10,6 +10,7 @@ Sicherheits-Kritisch:
 """
 
 import base64
+import hashlib
 import hmac as py_hmac
 import logging
 from datetime import timedelta
@@ -20,6 +21,10 @@ from odoo.tools import email_normalize
 from odoo.tools.misc import hmac as hmac_tool
 
 _logger = logging.getLogger(__name__)
+
+# Abo-Schluessel bleiben nach Periodenende aktiv bis Zahlungsziel + so viele
+# Tage (#105), uebersteuerbar per ir.config_parameter wb_subscription.abo_kulanz_tage
+ABO_KULANZ_TAGE = 14
 
 # Double-Opt-In (#100): Gueltigkeit des Bestaetigungslinks und HMAC-Scope
 NEWSLETTER_CONFIRM_DAYS = 7
@@ -1115,11 +1120,20 @@ class WbLicenseKey(models.Model):
         # Nicht send_mail: das legte zur Adresse einen Kontakt (res.partner)
         # an, obwohl sie noch unbestaetigt ist. Die Mail geht direkt an die
         # eingegebene Adresse.
+        # compute_lang: Sprache aus dem Feld lang der Vorlage (Lizenznehmer);
+        # die eingegebene Adresse gehoert in der Regel zu ihm.
         tmpl = template.sudo().with_context(wb_confirm_url=self._wb_newsletter_confirm_url())
+
+        def render(feld):
+            return tmpl._render_field(feld, self.ids, compute_lang=True)[self.id]
+
+        email_from = (render('email_from') or self.company_id.email_formatted
+                      or self.env.company.email_formatted)
         self.env['mail.mail'].sudo().create({
-            'subject': tmpl._render_field('subject', self.ids)[self.id],
-            'body_html': tmpl._render_field('body_html', self.ids)[self.id],
-            'email_from': tmpl._render_field('email_from', self.ids)[self.id],
+            'subject': render('subject'),
+            'body_html': render('body_html'),
+            # leer: Odoo nimmt die Standard-Absenderadresse des Mailservers
+            'email_from': email_from or False,
             'email_to': self.newsletter_optin_email,
             'model': self._name,
             'res_id': self.id,
@@ -1145,9 +1159,37 @@ class WbLicenseKey(models.Model):
         # sudo: Nachweisfelder sind readonly, die Bestaetigung kommt von einer
         # oeffentlichen Route ohne Benutzer (Token wurde vorher geprueft).
         self.sudo().write({'newsletter_optin_at': fields.Datetime.now()})
+        # Nachweis ohne Klartext: Hash der bestaetigten Adresse
+        normalized = email_normalize(self.newsletter_optin_email or '') or ''
         self.env['wb.license.event'].sudo().log_event(
-            self, 'newsletter_optin', ip_address=ip, user_agent=user_agent)
+            self, 'newsletter_optin', ip_address=ip, user_agent=user_agent,
+            details={'email_sha256': hashlib.sha256(normalized.encode()).hexdigest()})
         return True
+
+    @api.model
+    def _wb_newsletter_optin_retention(self, days):
+        """Delete unconfirmed newsletter requests older than ``days`` (#100).
+
+        Clears address and request time on the key and deletes the request
+        events (address, IP, user agent). Confirmed opt-ins stay as proof.
+        :return: number of cleaned keys
+        """
+        grenze = fields.Datetime.now() - timedelta(days=days)
+        # sudo: Aufbewahrung ist ein Systemvorgang; Audit-Events sind per ORM
+        # nur als Superuser aenderbar/loeschbar.
+        keys = self.sudo().search([
+            ('newsletter_optin_at', '=', False),
+            ('newsletter_optin_requested_at', '!=', False),
+            ('newsletter_optin_requested_at', '<', grenze),
+        ])
+        if keys:
+            self.env['wb.license.event'].sudo().search([
+                ('license_id', 'in', keys.ids),
+                ('event_type', '=', 'newsletter_optin_requested'),
+            ]).unlink()
+            keys.write({'newsletter_optin_email': False,
+                        'newsletter_optin_requested_at': False})
+        return len(keys)
 
     def _add_to_product_newsletter(self, email, ip=None, user_agent=None):
         """Add the opt-in address to the product's newsletter list.
@@ -1714,6 +1756,46 @@ class WbLicenseKey(models.Model):
     # Cron-Methoden
     # ----------------------------------------
 
+    def _wb_running_subscription(self):
+        """Return the running Odoo subscription of this key, else empty."""
+        self.ensure_one()
+        # sudo: Abo und Rechnungen fuer den Zustands-Cron und die Erinnerungen
+        # lesen, unabhaengig von Verkaufsrechten
+        order = self.sale_order_id.sudo()
+        if not order or 'subscription_state' not in order._fields:
+            return order.browse()
+        if order.subscription_state == '7_upsell':
+            order = order.subscription_id
+        if order.is_subscription and order.subscription_state in ('3_progress', '4_paused'):
+            return order
+        return order.browse()
+
+    def _wb_abo_zahlfrist(self, subscription):
+        """Last day the key stays active after its paid period (#105).
+
+        Earliest due date of an unpaid posted invoice of the subscription for
+        a later period, plus the grace days. Without such an invoice (not yet
+        invoiced) ``valid_to`` counts as due date.
+        """
+        self.ensure_one()
+        kulanz = self.env['wb.license.event']._retention_days(
+            'wb_subscription.abo_kulanz_tage', ABO_KULANZ_TAGE)
+        lines = self.env['account.move.line'].sudo().search([
+            ('subscription_id', '=', subscription.id),
+            ('move_id.move_type', '=', 'out_invoice'),
+            ('move_id.state', '=', 'posted'),
+            ('deferred_end_date', '>', self.valid_to),
+        ])
+        offen = lines.move_id.filtered(lambda m: m.payment_state not in ('paid', 'in_payment'))
+        faellig = [m.invoice_date_due or m.invoice_date for m in offen if m.invoice_date_due or m.invoice_date]
+        stichtag = min(faellig) if faellig else self.valid_to
+        return stichtag + timedelta(days=kulanz)
+
+    def _wb_abo_zahlfrist_laeuft(self, today):
+        self.ensure_one()
+        sub = self._wb_running_subscription()
+        return bool(sub) and today <= self._wb_abo_zahlfrist(sub)
+
     @api.model
     def _cron_update_states(self):
         """Täglicher State-Übergang basierend auf Datum + followup_status.
@@ -1723,6 +1805,13 @@ class WbLicenseKey(models.Model):
         - 'grace' → 'active': wenn followup_status zurück auf 'no_action_needed'
         - 'grace' → 'expired': wenn grace_until überschritten
         - 'trial' → 'expired': wenn valid_to überschritten
+
+        Abo-Schlüssel (#105): Ist die Periode vorbei, das Abo aber laufend,
+        bleibt der Schlüssel 'active', bis die offene Abo-Rechnung der neuen
+        Periode mehr als ``wb_subscription.abo_kulanz_tage`` (Standard 14)
+        Tage über ihr Zahlungsziel unbezahlt ist. Erst danach gelten die
+        Regeln oben. ``valid_to`` bleibt das Ende der bezahlten Periode; der
+        Client wertet bei 'active' das Datum nicht aus.
         """
         today = fields.Date.today()
         candidates = self.search([
@@ -1738,6 +1827,11 @@ class WbLicenseKey(models.Model):
                 if rec.valid_to and rec.valid_to < today:
                     new_state = 'expired'
             elif rec.state == 'active':
+                if (rec.valid_to and rec.valid_to < today
+                        and rec._wb_abo_zahlfrist_laeuft(today)):
+                    # Abo laeuft, Rechnung der neuen Periode noch in der
+                    # Zahlfrist + Kulanz: bleibt aktiv, keine Mails (#105)
+                    continue
                 if followup_status == 'with_overdue_invoices':
                     new_state = 'grace'
                 elif rec.valid_to and rec.valid_to < today:
@@ -1818,6 +1912,9 @@ class WbLicenseKey(models.Model):
         ])
         for rec in candidates:
             if not rec.valid_to:
+                continue
+            if rec._wb_running_subscription():
+                # Laufendes Abo verlaengert sich selbst, keine Erinnerung (#105)
                 continue
             days_until = (rec.valid_to - today).days
 

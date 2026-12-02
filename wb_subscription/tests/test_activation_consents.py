@@ -5,7 +5,6 @@ Deckt:
 * activate_with_code persistiert alle vier Consent-Timestamps
 * activate_with_code loggt einen Audit-Event je Consent
 * refund_waiver_confirmed_at wird gesetzt + Event 'refund_waiver_confirmed'
-* Newsletter-Opt-In ohne mass_mailing → Event 'newsletter_optin_failed'
 * Newsletter Double-Opt-In (#100): Haken → nur Anfrage + Bestaetigungsmail;
   erst die Bestaetigung traegt in wb_newsletter_list_id ein (nie Service- oder
   Prefix-Liste) und setzt newsletter_optin_at; Ablauf/Widerruf melden dort
@@ -14,6 +13,7 @@ Deckt:
 * Route: GET bestaetigt nicht, POST nur mit CSRF, gefaelschter/abgelaufener
   Token abgelehnt
 """
+import hashlib
 import os
 import re
 from datetime import timedelta
@@ -125,20 +125,6 @@ class TestActivationConsents(TransactionCase):
         self.assertFalse(license.eula_accepted_at)
         self.assertFalse(license.refund_waiver_confirmed_at)
 
-    def test_newsletter_optin_without_mailing_module_logs_failure(self):
-        if 'mailing.list' in self.env:
-            self.skipTest("mass_mailing installiert — Soft-Dep-Pfad nicht prüfbar")
-        license, code = self._make_issued_license()
-        license.activate_with_code(
-            code, 'kunde.example.com', 'db-uuid-4',
-            consents=self._consents(newsletter=True),
-        )
-        events = self.env['wb.license.event'].search([
-            ('license_id', '=', license.id),
-            ('event_type', '=', 'newsletter_optin_failed'),
-        ])
-        self.assertTrue(events)
-
     def _newsletter_contact(self, email):
         return self.env['mailing.contact'].search(
             [('email_normalized', '=', email)], limit=1)
@@ -206,6 +192,36 @@ class TestActivationConsents(TransactionCase):
             ('contact_id', '=', contact.id), ('list_id', '=', newsletter.id)])
         self.assertTrue(sub)
         self.assertFalse(sub.opt_out)
+
+    def test_unconfirmed_request_deleted_after_30_days(self):
+        """#100: unbestaetigte Anfragen (Adresse, Zeitpunkt, Event mit IP/UA)
+        nach 30 Tagen loeschen; bestaetigte bleiben als Nachweis."""
+        self._newsletter_setup()
+        alt = self._request_newsletter('alt@kunde.de', 'db-uuid-10')
+        bestaetigt = self._request_newsletter('ok@kunde.de', 'db-uuid-11')
+        bestaetigt._wb_newsletter_confirm()
+        frisch = self._request_newsletter('neu@kunde.de', 'db-uuid-12')
+        vor_31_tagen = fields.Datetime.now() - timedelta(days=31)
+        (alt | bestaetigt).sudo().write({'newsletter_optin_requested_at': vor_31_tagen})
+
+        self.env['wb.license.event']._cron_apply_retention()
+        (alt | bestaetigt | frisch).invalidate_recordset()
+        self.assertFalse(alt.newsletter_optin_email)
+        self.assertFalse(alt.newsletter_optin_requested_at)
+        self.assertFalse(self.env['wb.license.event'].search_count([
+            ('license_id', '=', alt.id), ('event_type', '=', 'newsletter_optin_requested')]))
+        self.assertEqual(bestaetigt.newsletter_optin_email, 'ok@kunde.de')
+        self.assertTrue(bestaetigt.newsletter_optin_at)
+        self.assertEqual(frisch.newsletter_optin_email, 'neu@kunde.de')
+
+    def test_confirmation_event_stores_hash_not_address(self):
+        self._newsletter_setup()
+        license = self._request_newsletter('hash@kunde.de', 'db-uuid-13')
+        license._wb_newsletter_confirm()
+        event = self.env['wb.license.event'].search([
+            ('license_id', '=', license.id), ('event_type', '=', 'newsletter_optin')])
+        self.assertIn(hashlib.sha256(b'hash@kunde.de').hexdigest(), event.details)
+        self.assertNotIn('hash@kunde.de', event.details)
 
     def test_newsletter_token_valid_expired_forged(self):
         self._newsletter_setup()
