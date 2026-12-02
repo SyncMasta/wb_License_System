@@ -200,10 +200,11 @@ class TestActivationConsents(TransactionCase):
         license, code = self._make_issued_license()
         with self.assertLogs('odoo.addons.wb_subscription.models.wb_license_key',
                              level='INFO') as logs:
-            license.activate_with_code(
+            result = license.activate_with_code(
                 code, 'kunde.example.com', 'db-uuid-6',
                 consents=self._consents(newsletter=True, email='news2@kunde.de'),
             )
+        self.assertEqual(result['status'], 'ok', result)
         self.assertTrue(any('keine Newsletter-Liste' in line for line in logs.output))
         self.assertFalse(self._newsletter_contact('news2@kunde.de'))
         license.invalidate_recordset()

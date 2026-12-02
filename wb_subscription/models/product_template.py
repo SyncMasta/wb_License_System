@@ -163,7 +163,7 @@ class ProductTemplate(models.Model):
     )
     wb_mailing_list_id = fields.Many2one(
         'mailing.list',
-        string='Newsletter-Liste',
+        string='Service-Mail-Liste',
         ondelete='set null',
         copy=False,
         help="Mailingliste fuer Service-Mails (Changelog, Sicherheits-Patches) "
