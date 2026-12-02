@@ -30,7 +30,7 @@ def _client_ip():
 
 
 def _rate_limit_check():
-    return request.env['wb.rate.limit.entry'].sudo().check_and_increment(
+    return request.env['wb.rate.limit.entry'].sudo()._check_and_increment(
         f"verify:{_client_ip()}", 'verify', 20, 3600,
     )
 

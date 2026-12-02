@@ -116,12 +116,12 @@ class TestPerKeyRateLimit(TransactionCase):
         Rate = self.env['wb.rate.limit.entry']
         # IP-Bucket bis Limit fuellen
         for _ in range(5):
-            self.assertTrue(Rate.check_and_increment(
+            self.assertTrue(Rate._check_and_increment(
                 'activate:1.2.3.4', 'activate', 5, 3600))
-        self.assertFalse(Rate.check_and_increment(
+        self.assertFalse(Rate._check_and_increment(
             'activate:1.2.3.4', 'activate', 5, 3600))
         # Key-Bucket darf trotzdem noch
-        self.assertTrue(Rate.check_and_increment(
+        self.assertTrue(Rate._check_and_increment(
             'activate_key:key:KEY-XYZ', 'activate_key', 5, 3600))
 
 

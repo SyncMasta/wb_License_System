@@ -38,7 +38,7 @@ def _client_ua():
 
 
 def _check_rate_limit(bucket_prefix, endpoint, default_max, default_window):
-    """Wrapper um wb.rate.limit.entry.check_and_increment.
+    """Wrapper um wb.rate.limit.entry._check_and_increment.
 
     Returns True if allowed, False if exceeded.
     """
@@ -52,7 +52,7 @@ def _check_rate_limit(bucket_prefix, endpoint, default_max, default_window):
         except (ValueError, IndexError):
             pass
     bucket_key = f"{endpoint}:{bucket_prefix}"
-    return request.env['wb.rate.limit.entry'].sudo().check_and_increment(
+    return request.env['wb.rate.limit.entry'].sudo()._check_and_increment(
         bucket_key, endpoint, max_count, window_seconds,
     )
 

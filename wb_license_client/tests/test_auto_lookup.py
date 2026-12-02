@@ -26,6 +26,8 @@ class TestAutoLookupClient(TransactionCase):
         ICP = self.env['ir.config_parameter'].sudo()
         ICP.set_param('database.uuid', 'test-db-uuid-123')
         ICP.set_param('web.base.url', 'https://kunde.example.com')
+        # Opt-out der Testdatenbank darf die Tests nicht beeinflussen
+        ICP.set_param('wb_license_client.disable_install_registry', '0')
 
     def _stored_key(self, code):
         return self.env['ir.config_parameter'].sudo().get_param(

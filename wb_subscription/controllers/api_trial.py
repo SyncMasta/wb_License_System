@@ -38,7 +38,7 @@ def _text(value):
 
 
 def _rate_limit(bucket_key, endpoint, default_max, default_window):
-    return request.env['wb.rate.limit.entry'].sudo().check_and_increment(
+    return request.env['wb.rate.limit.entry'].sudo()._check_and_increment(
         bucket_key, endpoint, default_max, default_window,
     )
 

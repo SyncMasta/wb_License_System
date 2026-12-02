@@ -19,6 +19,5 @@ class WbLicenseTag(models.Model):
         string='Lizenzen',
     )
 
-    _sql_constraints = [
-        ('name_unique', 'UNIQUE(name)', 'Tag-Name muss einzigartig sein.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
+    _name_unique = models.Constraint('UNIQUE(name)', 'Tag-Name muss einzigartig sein.')

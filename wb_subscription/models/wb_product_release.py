@@ -103,11 +103,11 @@ class WbProductRelease(models.Model):
         related='product_tmpl_id.company_id', store=True, index=True,
     )
 
-    _sql_constraints = [
-        ('version_unique_per_product',
-         'UNIQUE(product_tmpl_id, version)',
-         'Pro Produkt darf jede Versionsnummer nur einmal vergeben werden.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
+    _version_unique_per_product = models.Constraint(
+        'UNIQUE(product_tmpl_id, version)',
+        'Pro Produkt darf jede Versionsnummer nur einmal vergeben werden.',
+    )
 
     @api.depends('product_tmpl_id', 'version')
     def _compute_display_name(self):
