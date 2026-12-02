@@ -192,7 +192,8 @@ class AccountMove(models.Model):
             return
         # sudo: Lizenzausgabe ist ein Systemvorgang. Wer die Zahlung bucht
         # (Buchhaltung, Zahlungsanbieter), braucht weder Verkaufs- noch
-        # Lizenzrechte (W1).
+        # Lizenzrechte (W1). Damit sind auch die Marker-Felder unten (readonly,
+        # gehoeren zum System) schreibbar.
         move = move.sudo()
         geaendert = False
         fehler = []
@@ -206,8 +207,6 @@ class AccountMove(models.Model):
                     "[wb_subscription] License-Issuance auf Rechnung %s für "
                     "Auftrag %s fehlgeschlagen: %s", move.name, order.name, e)
                 fehler.append(order.name)
-        # sudo: Marker-Felder sind readonly und gehoeren zum System, der
-        # Zahlungs-Hook laeuft oft im Kontext eines Buchhaltungsbenutzers.
         if geaendert or move.wb_license_extended:
             # Wieder bezahlt (auch ohne neue Verlaengerung, W4): eine spaetere
             # Ruecklastschrift soll erneut gemeldet werden.

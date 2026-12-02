@@ -1769,12 +1769,8 @@ class WbLicenseKey(models.Model):
             order = order.subscription_id
         # Verlaengert/Plan gewechselt (#107): dem Nachfolger folgen, falls die
         # Schluessel (noch) am alten Auftrag haengen
-        gesehen = order.browse()
-        while order and order.subscription_state == '5_renewed' and order not in gesehen:
-            gesehen |= order
-            order = order.search([('subscription_id', '=', order.id),
-                                  ('subscription_state', 'in', ('3_progress', '4_paused', '5_renewed'))],
-                                 limit=1)
+        if order:
+            order = order._wb_current_renewal()
         if order.is_subscription and order.subscription_state in ('3_progress', '4_paused'):
             return order
         return order.browse()

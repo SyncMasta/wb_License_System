@@ -487,6 +487,86 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         self.assertEqual(len(self.env['wb.license.key'].search([
             ('sale_order_id', 'in', (order | renewal).ids)])), 1)
 
+    def test_old_period_invoice_paid_after_renewal(self):
+        """W-neu-1: Die Rechnung des alten Auftrags wird erst nach der
+        Verlaengerung bezahlt → kein Schluessel am alten Auftrag, der
+        Nachfolger fuehrt; dessen Rechnung verlaengert denselben Schluessel."""
+        order = self._order()
+        move1, ende1 = self._invoice(order)  # gebucht, noch offen
+        renewal = self.env['sale.order'].browse(order.prepare_renewal_order()['res_id'])
+        renewal.action_confirm()
+        self.assertEqual(order.subscription_state, '5_renewed')
+        self._register(move1, self.journal_zwischen)
+        keys = self.env['wb.license.key'].search([('sale_order_id', 'in', (order | renewal).ids)])
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(keys.sale_order_id, renewal)
+        self.assertEqual(keys.valid_to, ende1)
+        with freeze_time('2027-01-01'):
+            move2, ende2 = self._invoice(renewal)
+            self._register(move2, self.journal_zwischen)
+        self.assertEqual(keys.valid_to, ende2)
+        # Erneuter Abgleich der alten Rechnung (W4): kein neuer Schluessel,
+        # valid_to wird nicht verkuerzt
+        move1._invoice_paid_hook()
+        self.assertEqual(self.env['wb.license.key'].search_count(
+            [('sale_order_id', 'in', (order | renewal).ids)]), 1)
+        self.assertEqual(keys.valid_to, ende2)
+        self.assertEqual(self._events(keys, 'key_generated'), 1)
+
+    def test_renewal_chain_a_b_c(self):
+        a = self._order()
+        key, b = self._renewal(a)
+        with freeze_time('2027-01-01'):
+            move_b, ende_b = self._invoice(b)
+            self._register(move_b, self.journal_zwischen)
+            c = self.env['sale.order'].browse(b.prepare_renewal_order()['res_id'])
+            c.action_confirm()
+        self.assertEqual(b.subscription_state, '5_renewed')
+        self.assertEqual(key.sale_order_id, c)
+        self.assertEqual(key._wb_running_subscription(), c)
+        self.assertEqual(a._wb_current_renewal(), c)
+        self.assertEqual(a._wb_renewal_chain(), a | b | c)
+        # Alte Rechnungen von A und B erneut abgeglichen: nichts Neues
+        for move in (a | b).invoice_ids:
+            move._invoice_paid_hook()
+        self.assertEqual(self.env['wb.license.key'].search_count(
+            [('sale_order_id', 'in', (a | b | c).ids)]), 1)
+        self.assertEqual(key.valid_to, ende_b)
+
+    def test_late_first_payment_key_can_be_activated(self):
+        """Nach W1 entsteht ein Schluessel 'issued' mit valid_to in der
+        Vergangenheit. Er laesst sich aktivieren (Aktivierung prueft nur das
+        Aktivierungsfenster) und bleibt bei laufendem Abo in der Kulanzfrist
+        aktiv (#105)."""
+        with freeze_time('2026-12-20'):
+            order = self._order()
+            move, _ende = self._invoice(order, due=date(2026, 12, 31))
+        with freeze_time('2027-01-03'):
+            self._register(move, self.journal_zwischen)
+            key = self._key(order)
+            ticket = self.env['wb.activation.ticket'].sudo().search(
+                [('license_id', '=', key.id)], limit=1)
+            code = self.gen.decrypt_code(ticket.encrypted_code)
+            result = key.activate_with_code(code, 'spaet.example.com', 'db-spaet')
+            self.assertEqual(result['status'], 'ok', result)
+            self.assertEqual(key.state, 'active')
+            self.env['wb.license.key']._cron_update_states()
+            self.assertEqual(key.state, 'active', "valid_to 31.12. + 14 Tage Kulanz")
+
+    def test_non_license_order_with_unaligned_plan_confirms(self):
+        plan = self.env['sale.subscription.plan'].create({
+            'name': 'PERP ohne Ausrichtung', 'billing_period_value': 1,
+            'billing_period_unit': 'month', 'billing_first_day': False})
+        produkt = self.env['product.template'].create({
+            'name': 'PERP kein Lizenzprodukt', 'type': 'service',
+            'recurring_invoice': True, 'invoice_policy': 'order'}).product_variant_id
+        order = self.env['sale.order'].sudo().create({
+            'partner_id': self.partner.id, 'plan_id': plan.id,
+            'order_line': [(0, 0, {'product_id': produkt.id, 'product_uom_qty': 1})],
+        })
+        order.action_confirm()
+        self.assertEqual(order.state, 'sale')
+
     # ------------------------------------------------- Bestand und Dashboard
 
     def test_keys_without_order_unchanged_by_state_cron(self):

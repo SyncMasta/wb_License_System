@@ -120,6 +120,36 @@ class SaleOrder(models.Model):
             vorgaenger = vorgaenger.subscription_id
         return kette
 
+    def _wb_current_renewal(self):
+        """Laufender Nachfolger einer Odoo-Verlaengerung (#107).
+
+        Ist der Auftrag '5_renewed', fuehrt der Verlaengerungsauftrag
+        (subscription_id = dieser) das Abo weiter; dem wird gefolgt, auch ueber
+        mehrere Verlaengerungen (A → B → C). Sonst der Auftrag selbst.
+        """
+        self.ensure_one()
+        if 'subscription_state' not in self._fields:
+            return self
+        order, gesehen = self, self.browse()
+        while order.subscription_state == '5_renewed' and order not in gesehen:
+            gesehen |= order
+            nachfolger = self.search([
+                ('subscription_id', '=', order.id),
+                ('subscription_state', 'in', ('3_progress', '4_paused', '5_renewed', '6_churn')),
+            ], limit=1)
+            if not nachfolger:
+                break
+            order = nachfolger
+        return order
+
+    def _wb_renewal_chain(self):
+        """Alle Auftraege derselben Verlaengerungskette (Vorgaenger und Nachfolger)."""
+        self.ensure_one()
+        if 'subscription_state' not in self._fields:
+            return self
+        aktuell = self._wb_current_renewal()
+        return aktuell | aktuell._wb_predecessor_orders()
+
     def _wb_adopt_renewed_keys(self):
         """Odoo-Verlaengerung/Planwechsel (#107): Der neue Auftrag fuehrt das Abo
         weiter, der alte ist '5_renewed'. Die Schluessel ziehen um
@@ -278,6 +308,18 @@ class SaleOrder(models.Model):
                 return True
             return False
 
+        # Rechnung eines verlaengerten Auftrags ('5_renewed') bezahlt: Die
+        # Schluessel haengen am Nachfolger (#107), dort weitermachen. Keine
+        # neuen Schluessel fuer die alte Periode.
+        aktuell = self._wb_current_renewal()
+        if aktuell != self:
+            _logger.info(
+                "[wb_subscription] Zahlung fuer %s (verlaengert) → weiter bei %s.",
+                self.name, aktuell.name)
+            return aktuell._wb_issue_license_keys(
+                period_end=period_end, period_start=period_start)
+        kette = self._wb_renewal_chain()
+
         geaendert = False
 
         for line in self.order_line:
@@ -287,10 +329,14 @@ class SaleOrder(models.Model):
             # DEV-Keys laufen unter dem Produktivprodukt (#91).
             key_product = dev_of.product_variant_id if dev_of else line.product_id
 
+            # Ueber die ganze Verlaengerungskette: Schluessel, die (noch) an
+            # einem Vorgaenger haengen, zaehlen mit und ziehen hierher um.
             existing = Key.search([
-                ('sale_order_id', '=', self.id),
+                ('sale_order_id', 'in', kette.ids),
                 ('product_id', '=', key_product.id),
             ], limit=1, order='create_date desc')
+            if existing and existing.sale_order_id != self:
+                existing.sale_order_id = self.id
 
             if existing and period_end:
                 if existing.state in ('revoked', 'cancelled'):
