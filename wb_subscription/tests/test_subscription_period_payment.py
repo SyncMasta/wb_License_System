@@ -192,7 +192,10 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         move.action_post()
         refund = move._reverse_moves()
         self.assertEqual(refund.move_type, 'out_refund')
-        refund.action_post()
+        # _post statt action_post: action_post kann in dieser DB einen Dialog
+        # (Gutschriftgrund, Modul wb_anpassungen) zurueckgeben statt zu buchen
+        refund._post(soft=False)
+        self.assertEqual(refund.state, 'posted')
         self.assertEqual(key.valid_to, ende, "Gutschrift nimmt nichts zurück (#104).")
         self.assertEqual(len(self._activities(key)), 1)
         self.assertEqual(self.telegram.call_count, 1)
@@ -228,7 +231,10 @@ class TestSubscriptionPeriodPayment(TransactionCase):
             active_model='account.move', active_ids=move.ids).create({})._create_payments()
         self.assertIn(move.payment_state, ('paid', 'in_payment'))
         key = self._key(order)
-        self.assertEqual(key.valid_to, ende, "Echter Zahlungsweg loest den Hook aus.")
+        self.assertEqual(key.valid_to, ende, "Echter Zahlungsweg loest den Hook aus: %s" % (
+            [move.state, move.payment_state, move.wb_license_extended,
+             move._wb_license_orders_with_period(),
+             move.invoice_line_ids.mapped(lambda l: (l.product_id.display_name, l.sale_line_ids.ids))],))
         move.line_ids.remove_move_reconcile()
         self.assertNotIn(move.payment_state, ('paid', 'in_payment'))
         self.assertEqual(key.valid_to, ende)

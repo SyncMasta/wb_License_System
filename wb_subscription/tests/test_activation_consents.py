@@ -180,6 +180,8 @@ class TestActivationConsents(TransactionCase):
         mail = self._confirm_mails(license)
         self.assertEqual(len(mail), 1)
         self.assertIn('news@kunde.de', mail.email_to or '')
+        self.assertFalse(self.env['res.partner'].search_count(
+            [('email', '=ilike', 'news@kunde.de')]), "Kein Kontakt aus unbestaetigter Adresse.")
         self.assertIn('/wb/newsletter/bestaetigen/%s/' % license.id, str(mail.body_html))
 
         # Schritt 2: Bestaetigung traegt ein und setzt den Nachweis

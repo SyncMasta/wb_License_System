@@ -1112,9 +1112,19 @@ class WbLicenseKey(models.Model):
         if not template:
             _logger.warning("[wb_subscription] Vorlage Newsletter-Bestätigung fehlt.")
             return False
-        template.sudo().with_context(
-            wb_confirm_url=self._wb_newsletter_confirm_url(),
-        ).send_mail(self.id)
+        # Nicht send_mail: das legte zur Adresse einen Kontakt (res.partner)
+        # an, obwohl sie noch unbestaetigt ist. Die Mail geht direkt an die
+        # eingegebene Adresse.
+        tmpl = template.sudo().with_context(wb_confirm_url=self._wb_newsletter_confirm_url())
+        self.env['mail.mail'].sudo().create({
+            'subject': tmpl._render_field('subject', self.ids)[self.id],
+            'body_html': tmpl._render_field('body_html', self.ids)[self.id],
+            'email_from': tmpl._render_field('email_from', self.ids)[self.id],
+            'email_to': self.newsletter_optin_email,
+            'model': self._name,
+            'res_id': self.id,
+            'auto_delete': True,
+        })
         _logger.info(
             "[wb_subscription] Newsletter-Bestätigungsmail für Lizenz %s versendet.",
             self.name)
