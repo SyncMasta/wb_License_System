@@ -149,6 +149,12 @@ class TestActivationConsents(TransactionCase):
         self.product_template.wb_newsletter_list_id = newsletter
         return newsletter
 
+    def _confirm_mails(self, license):
+        return self.env['mail.mail'].sudo().search([
+            ('model', '=', 'wb.license.key'), ('res_id', '=', license.id),
+            ('subject', 'ilike', 'Newsletter'),
+        ])
+
     def _request_newsletter(self, email, uuid):
         license, code = self._make_issued_license()
         result = license.activate_with_code(
@@ -164,7 +170,6 @@ class TestActivationConsents(TransactionCase):
         # Prefix- und Service-Liste duerfen keine Rolle spielen
         prefix_list = self.env['mailing.list'].create({'name': '[TEST] Allgemeine Updates'})
         service = self.product_template.wb_mailing_list_id
-        mails_before = self.env['mail.mail'].search_count([('email_to', '=', 'news@kunde.de')])
         license = self._request_newsletter('news@kunde.de', 'db-uuid-5')
 
         # Schritt 1: nur Anfrage + Bestaetigungsmail, noch kein Eintrag
@@ -172,11 +177,10 @@ class TestActivationConsents(TransactionCase):
         self.assertFalse(license.newsletter_optin_at)
         self.assertEqual(license.newsletter_optin_email, 'news@kunde.de')
         self.assertFalse(self._newsletter_contact('news@kunde.de'))
-        self.assertEqual(self.env['mail.mail'].search_count(
-            [('email_to', '=', 'news@kunde.de')]), mails_before + 1)
-        mail = self.env['mail.mail'].search([('email_to', '=', 'news@kunde.de')],
-                                            order='id desc', limit=1)
-        self.assertIn('/wb/newsletter/bestaetigen/%s/' % license.id, mail.body_html)
+        mail = self._confirm_mails(license)
+        self.assertEqual(len(mail), 1)
+        self.assertIn('news@kunde.de', mail.email_to or '')
+        self.assertIn('/wb/newsletter/bestaetigen/%s/' % license.id, str(mail.body_html))
 
         # Schritt 2: Bestaetigung traegt ein und setzt den Nachweis
         self.assertTrue(license._wb_newsletter_confirm())
@@ -234,10 +238,8 @@ class TestActivationConsents(TransactionCase):
 
     def test_newsletter_optin_without_newsletter_list_sends_nothing(self):
         self.product_template.wb_newsletter_list_id = False
-        mails_before = self.env['mail.mail'].search_count([('email_to', '=', 'news2@kunde.de')])
         license = self._request_newsletter('news2@kunde.de', 'db-uuid-6')
-        self.assertEqual(self.env['mail.mail'].search_count(
-            [('email_to', '=', 'news2@kunde.de')]), mails_before)
+        self.assertFalse(self._confirm_mails(license))
         self.assertFalse(license._wb_newsletter_confirm())
         self.assertFalse(self._newsletter_contact('news2@kunde.de'))
         self.assertFalse(license.newsletter_optin_at)

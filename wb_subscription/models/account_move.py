@@ -28,7 +28,7 @@ Zwei Aufgaben:
 
 import logging
 
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 
 _logger = logging.getLogger(__name__)
 
@@ -221,6 +221,8 @@ class AccountMove(models.Model):
 
         Idempotent über ``wb_reversal_notified``.
         """
+        if not self:
+            return
         texte = {
             'payment': _("Zahlung der Rechnung %s ist nicht mehr gebucht "
                          "(z. B. Rücklastschrift)."),
