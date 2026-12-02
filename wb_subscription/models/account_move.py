@@ -271,3 +271,29 @@ class AccountPartialReconcile(models.Model):
                 lambda m: m.payment_state not in PAID_STATES
             )._wb_notify_license_reversal('payment')
         return res
+
+
+class AccountPayment(models.Model):
+    _inherit = 'account.payment'
+
+    def write(self, vals):
+        """Zahlungen ohne Buchungssatz (Journal ohne Zwischenkonto) machen die
+        Rechnung über ``matched_payment_ids`` 'in_payment', ohne Abgleich.
+        Dann ruft Odoo ``_invoice_paid_hook`` nicht auf; ausgelöst wird hier
+        beim Zustandswechsel der Zahlung (#103). Fällt die Rechnung dadurch
+        zurück (Zahlung storniert/zurückgesetzt), Hinweis statt Rücknahme (#104).
+        """
+        if 'state' not in vals:
+            return super().write(vals)
+        invoices = self.invoice_ids.filtered(
+            lambda m: m.move_type == 'out_invoice' and m.wb_has_license_lines)
+        vorher_bezahlt = invoices.filtered(lambda m: m.payment_state in PAID_STATES)
+        res = super().write(vals)
+        for invoice in invoices:
+            if invoice.payment_state in PAID_STATES:
+                if invoice not in vorher_bezahlt:
+                    invoice._wb_trigger_license_issuance(invoice)
+            elif invoice in vorher_bezahlt and invoice.wb_license_extended:
+                invoice._wb_notify_license_reversal('payment')
+        return res
+

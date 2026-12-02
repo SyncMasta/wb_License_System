@@ -231,11 +231,11 @@ class TestSubscriptionPeriodPayment(TransactionCase):
             active_model='account.move', active_ids=move.ids).create({})._create_payments()
         self.assertIn(move.payment_state, ('paid', 'in_payment'))
         key = self._key(order)
-        self.assertEqual(key.valid_to, ende, "Echter Zahlungsweg loest den Hook aus: %s" % (
-            [move.state, move.payment_state, move.wb_license_extended,
-             move._wb_license_orders_with_period(),
-             move.invoice_line_ids.mapped(lambda l: (l.product_id.display_name, l.sale_line_ids.ids))],))
-        move.line_ids.remove_move_reconcile()
+        self.assertEqual(key.valid_to, ende, "Echter Zahlungsweg loest die Ausgabe aus.")
+        # Zahlung zuruecksetzen: mit Buchungssatz loest das den Abgleich
+        # (account.partial.reconcile.unlink), ohne Buchungssatz wechselt nur
+        # der Zustand der Zahlung; beide Wege muessen melden.
+        move.matched_payment_ids.action_draft()
         self.assertNotIn(move.payment_state, ('paid', 'in_payment'))
         self.assertEqual(key.valid_to, ende)
         self.assertEqual(len(self._activities(key)), 1)
