@@ -8,6 +8,7 @@ import json
 from datetime import timedelta
 from unittest.mock import patch
 
+from freezegun import freeze_time
 from odoo import fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import HttpCase, TransactionCase, tagged
@@ -237,17 +238,20 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         bezahlt → Umwandlung (ohne direkten Aufruf von _wb_issue_license_keys)."""
         if not self.has_subscription:
             self.skipTest("sale_subscription nicht installiert")
-        _inst, order, dev = self._paid_dev_license()
-        order.action_confirm()
-        today = fields.Date.today()
-        order.write({'start_date': today - timedelta(days=10),
-                     'next_invoice_date': today + timedelta(days=20)})
-        upsell = self.env['sale.order'].browse(dev.action_upgrade_to_production()['res_id'])
-        upsell.action_confirm()
-        move = upsell._create_invoices()
-        move.action_post()
-        self.env['account.payment.register'].with_context(
-            active_model='account.move', active_ids=move.ids).create({})._create_payments()
+        with freeze_time('2026-12-02'):
+            _inst, order, dev = self._paid_dev_license()
+            order.action_confirm()
+            # Echte erste Abo-Rechnung buchen: Odoo setzt danach
+            # next_invoice_date (01.01.), erst dann ist ein Upsell moeglich.
+            order._create_invoices().action_post()
+        with freeze_time('2026-12-10'):
+            upsell = self.env['sale.order'].browse(
+                dev.action_upgrade_to_production()['res_id'])
+            upsell.action_confirm()
+            move = upsell._create_invoices()
+            move.action_post()
+            self.env['account.payment.register'].with_context(
+                active_model='account.move', active_ids=move.ids).create({})._create_payments()
         self.assertIn(move.payment_state, ('paid', 'in_payment'))
         prod = dev.converted_to_license_id
         self.assertTrue(prod)
