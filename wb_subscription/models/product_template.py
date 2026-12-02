@@ -158,8 +158,8 @@ class ProductTemplate(models.Model):
         help="Standard-Odoo-Subscription-Plan (Recurrence) — bestimmt den "
              "Cron-Rhythmus der Folge-Rechnungen. Wird beim Bestätigen der "
              "Sale Order automatisch gesetzt, wenn die Order ein Lizenz-Produkt "
-             "enthält und noch keinen Plan hat. Sollte zum wb_billing_calendar "
-             "passen (z.B. Plan='Quarterly' bei wb_billing_calendar='quarterly').",
+             "enthält und noch keinen Plan hat. Der Plan braucht die Option "
+             "„Align to Period Start“ (#106).",
     )
     wb_mailing_list_id = fields.Many2one(
         'mailing.list',
@@ -190,13 +190,11 @@ class ProductTemplate(models.Model):
             ('biannual',  'Halbjährlich (H1: Jan-Jun, H2: Jul-Dez)'),
             ('yearly',    'Jährlich (Jan-Dez)'),
         ],
-        string='Abrechnungs-Kalender',
+        string='Abrechnungs-Kalender (ohne Wirkung)',
         default='monthly',
-        help="Kalender-Anker für die erste Rechnung (anteilig zum Ende der "
-             "aktuellen Kalenderperiode). Beispiel: 'quarterly' + "
-             "Vertragsbeginn 15.05. → Erstrechnung 15.05.–30.06. (Rest-Q2), "
-             "danach Q3 und Q4 jeweils zum 1. zum vollen Quartalspreis. "
-             "Die Lizenz gilt jeweils bis zum Ende der bezahlten Abo-Periode.",
+        help="Ohne Wirkung seit 19.0.2.17.0: Die anteilige Erstrechnung macht "
+             "Odoo über die Planoption „Align to Period Start“ (#106). Das Feld "
+             "bleibt nur, damit vorhandene Daten nicht verloren gehen.",
     )
 
     # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
@@ -292,6 +290,18 @@ class ProductTemplate(models.Model):
                 "[wb_subscription] Mailinglisten-Erzeugung fuer %s "
                 "fehlgeschlagen: %s", self.display_name, e)
 
+    @api.constrains('wb_default_subscription_plan_id', 'wb_is_license_product')
+    def _check_wb_plan_aligned(self):
+        for rec in self.filtered('wb_is_license_product'):
+            plan = rec.wb_default_subscription_plan_id
+            if plan and (not plan.billing_first_day or plan.billing_period_unit == 'week'):
+                raise ValidationError(_(
+                    "Der Plan '%(plan)s' für das Lizenzprodukt '%(produkt)s' braucht "
+                    "die Option „Align to Period Start“ und eine Periode in "
+                    "Monaten oder Jahren: Die erste Rechnung läuft anteilig bis "
+                    "zum Periodenende, die Lizenz gilt bis dahin (#106).",
+                    plan=plan.display_name, produkt=rec.display_name))
+
     @api.constrains('wb_newsletter_list_id', 'wb_mailing_list_id')
     def _check_wb_newsletter_list(self):
         for rec in self:
@@ -354,3 +364,15 @@ class ProductProduct(models.Model):
             return variants
         return variants.sorted(
             key=lambda p: (p.wb_max_users == 0, p.wb_max_users, -p.id), reverse=True)[:1]
+
+
+class SaleSubscriptionPlan(models.Model):
+    _inherit = 'sale.subscription.plan'
+
+    @api.constrains('billing_first_day', 'billing_period_unit')
+    def _check_wb_license_plan_aligned(self):
+        """Ein Plan eines Lizenzprodukts bleibt am Periodenanfang ausgerichtet (#106)."""
+        self.env['product.template'].with_context(active_test=False).search([
+            ('wb_default_subscription_plan_id', 'in', self.ids),
+            ('wb_is_license_product', '=', True),
+        ])._check_wb_plan_aligned()

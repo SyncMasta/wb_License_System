@@ -23,8 +23,6 @@ Fernet-encrypted Code im Ticket (siehe DECISION #48).
 import logging
 from datetime import date, timedelta
 
-from dateutil.relativedelta import relativedelta
-
 from odoo import _, api, fields, models
 from odoo.exceptions import RedirectWarning
 
@@ -55,14 +53,6 @@ class SaleOrder(models.Model):
         help="Gesetzt am Upsell DEV -> Produktiv. Nach Zahlungseingang wird "
              "diese DEV-Lizenz in eine Produktivlizenz umgewandelt (DECISIONS.md #92).",
     )
-    wb_first_period_invoiced = fields.Boolean(
-        string='Erste Periode bereits anteilig abgerechnet',
-        default=False, copy=False, readonly=True,
-        help="Idempotenz-Marker fuer den Pro-Rata-Override. Sobald die "
-             "erste Rechnung dieser Subscription erzeugt und anteilig "
-             "berechnet wurde, wird der Flag gesetzt — Folge-Rechnungen "
-             "laufen unangetastet durch.",
-    )
 
     @api.depends('order_line.product_id.wb_is_license_product')
     def _compute_wb_is_license_sub(self):
@@ -86,77 +76,6 @@ class SaleOrder(models.Model):
         if (eoy - today).days < 30:
             eoy = date(today.year + 1, 12, 31)
         return eoy
-
-    @staticmethod
-    def _wb_first_period_end(start_date, billing_calendar):
-        """Letzter Tag der aktuellen Kalenderperiode für Pro-Rata-Logik.
-
-        Beispiele (start_date=15.05.):
-        - monthly   → 31.05.
-        - quarterly → 30.06. (Rest-Q2: Apr-Jun)
-        - biannual  → 30.06. (Rest-H1: Jan-Jun)
-        - yearly    → 31.12.
-
-        Quartale = Kalenderquartale (Q1 Jan-Mär, Q2 Apr-Jun, Q3 Jul-Sep, Q4 Okt-Dez),
-        Halbjahre = Kalenderhalbjahre (H1 Jan-Jun, H2 Jul-Dez), kein Rolling.
-        """
-        if billing_calendar == 'monthly':
-            return start_date + relativedelta(day=1, months=1, days=-1)
-        if billing_calendar == 'quarterly':
-            q_end_month = ((start_date.month - 1) // 3 + 1) * 3
-            return date(start_date.year, q_end_month, 1) + relativedelta(months=1, days=-1)
-        if billing_calendar == 'biannual':
-            h_end_month = 6 if start_date.month <= 6 else 12
-            return date(start_date.year, h_end_month, 1) + relativedelta(months=1, days=-1)
-        if billing_calendar == 'yearly':
-            return date(start_date.year, 12, 31)
-        raise ValueError(f"Unknown billing_calendar: {billing_calendar!r}")
-
-    @staticmethod
-    def _wb_full_period_days(start_date, billing_calendar):
-        """Tage in der vollen Kalenderperiode, in der start_date liegt.
-
-        Beispiele:
-        - monthly + 15.05.   → 31 (Mai hat 31 Tage)
-        - quarterly + 15.05. → 91 (Q2 = Apr+Mai+Jun)
-        - biannual + 15.05.  → 181 (H1 2026 = Jan-Jun)
-        - yearly + 15.05.    → 365 (oder 366 in Schaltjahren)
-        """
-        if billing_calendar == 'monthly':
-            month_start = date(start_date.year, start_date.month, 1)
-            month_end = month_start + relativedelta(months=1, days=-1)
-            return (month_end - month_start).days + 1
-        if billing_calendar == 'quarterly':
-            q_idx = (start_date.month - 1) // 3
-            q_start = date(start_date.year, q_idx * 3 + 1, 1)
-            q_end = q_start + relativedelta(months=3, days=-1)
-            return (q_end - q_start).days + 1
-        if billing_calendar == 'biannual':
-            h_start_month = 1 if start_date.month <= 6 else 7
-            h_start = date(start_date.year, h_start_month, 1)
-            h_end = h_start + relativedelta(months=6, days=-1)
-            return (h_end - h_start).days + 1
-        if billing_calendar == 'yearly':
-            y_start = date(start_date.year, 1, 1)
-            y_end = date(start_date.year, 12, 31)
-            return (y_end - y_start).days + 1
-        raise ValueError(f"Unknown billing_calendar: {billing_calendar!r}")
-
-    @classmethod
-    def _wb_pro_rata_factor(cls, start_date, billing_calendar):
-        """Anteils-Faktor (0..1) fuer die Erstrechnung.
-
-        = Tage(start_date..first_period_end) / Tage(volle_Periode)
-
-        Bei start_date am 1. der Periode: factor = 1.0 (kein Pro-Rata).
-        Bei start_date in der Mitte: 0..1.
-        """
-        first_end = cls._wb_first_period_end(start_date, billing_calendar)
-        days_in_first = (first_end - start_date).days + 1
-        full_days = cls._wb_full_period_days(start_date, billing_calendar)
-        if full_days == 0:
-            return 1.0
-        return days_in_first / full_days
 
     def action_confirm(self):
         """Override: bei Lizenz-Orders Subscription-Setup automatisch durchführen."""
@@ -217,7 +136,9 @@ class SaleOrder(models.Model):
         - start_date = today (falls leer)
         - kein end_date: das Abo laeuft offen, jede bezahlte Abo-Rechnung
           verlaengert die Schluessel bis zum Ende ihrer Periode (#102)
-        - next_invoice_date = 1. der nächsten Kalenderperiode
+        - next_invoice_date setzt Odoo; die Erstrechnung rechnet Odoo über die
+          Planoption „Align to Period Start“ (billing_first_day) anteilig bis
+          zum Periodenende (#106)
         """
         for order in self.filtered('wb_is_license_sub'):
             if order._wb_is_upsell():
@@ -244,18 +165,8 @@ class SaleOrder(models.Model):
             if not order.is_subscription:
                 order.is_subscription = True
             # Eckdaten
-            today = fields.Date.context_today(order)
-            start = (
-                order.start_date if 'start_date' in order._fields and order.start_date
-                else today
-            )
             if 'start_date' in order._fields and not order.start_date:
-                order.start_date = start
-            # next_invoice_date = 1. der nächsten Kalenderperiode
-            if 'next_invoice_date' in order._fields and not order.next_invoice_date:
-                billing_cal = license_lines[0].product_id.wb_billing_calendar or 'monthly'
-                first_period_end = self._wb_first_period_end(start, billing_cal)
-                order.next_invoice_date = first_period_end + timedelta(days=1)
+                order.start_date = fields.Date.context_today(order)
             _logger.info(
                 "[wb_subscription] Subscription-Promote für %s: plan=%s, "
                 "next_invoice_date=%s",
@@ -298,6 +209,9 @@ class SaleOrder(models.Model):
 
         Wird ausgelöst durch account.move._invoice_paid_hook, wenn die
         Rechnung 'in_payment' oder 'paid' wird — siehe account_move.py.
+
+        :return: True, wenn ein Schlüssel ausgestellt, verlängert oder
+            umgewandelt wurde (Grundlage für wb_license_extended, #104).
         """
         self.ensure_one()
         Key = self.env['wb.license.key'].sudo()
@@ -309,7 +223,10 @@ class SaleOrder(models.Model):
             # Zeilen. Einzige Ausnahme: das Upgrade DEV -> Produktiv.
             if self.wb_upgrade_license_id:
                 self.wb_upgrade_license_id._convert_to_production(self)
-            return
+                return True
+            return False
+
+        geaendert = False
 
         for line in self.order_line:
             if not line.product_id.wb_is_license_product or line.product_uom_qty <= 0:
@@ -338,6 +255,7 @@ class SaleOrder(models.Model):
                 existing.action_renew(new_valid_to=period_end)
                 # Tut nur etwas bei nie aktiviertem Key mit abgelaufenem Fenster
                 existing._wb_reissue_activation_code()
+                geaendert = True
                 continue
 
             if existing:
@@ -364,6 +282,7 @@ class SaleOrder(models.Model):
                     if issued_abgelaufen:
                         # Fenster fuer den alten Code meist laengst zu
                         existing._wb_reissue_activation_code()
+                    geaendert = True
                     continue
                 # revoked / cancelled → bewusst abgeschaltet
                 _logger.info(
@@ -382,6 +301,7 @@ class SaleOrder(models.Model):
                         "Bitte DEV-Lizenz von Hand zuordnen.")
                     continue
                 instance._issue_dev_license(self, valid_to=period_end)
+                geaendert = True
                 continue
 
             valid_from = fields.Date.context_today(self)
@@ -430,76 +350,10 @@ class SaleOrder(models.Model):
                 product=line.product_id.name,
                 key=key.name,
             )
+            geaendert = True
 
             del activation_code
-
-    # -------------------------------------------------- Pro-Rata Erst-Rechnung
-
-    def _create_invoices(self, grouped=False, final=False, date=None):
-        """Override: bei Lizenz-Subscriptions wird die ERSTE Rechnung
-        anteilig zum Ende der aktuellen Kalenderperiode berechnet.
-
-        Idempotenz: wb_first_period_invoiced verhindert Re-Apply bei
-        wiederholter Methoden-Call. Folge-Rechnungen laufen unangetastet
-        durch — Standard-Odoo-Subscription-Mechanik handhabt die.
-        """
-        invoices = super()._create_invoices(
-            grouped=grouped, final=final, date=date,
-        )
-        if invoices:
-            self._wb_apply_pro_rata_to_invoices(invoices)
-        return invoices
-
-    def _wb_apply_pro_rata_to_invoices(self, invoices):
-        """Pro betroffener Rechnung: prufe ob erste Rechnung der Subscription
-        und passe Lizenz-Lines anteilig an.
-
-        Robust gegen:
-        - Rechnung enthaelt Lines aus mehreren SOs
-        - SO hat schon eine erste Rechnung (idempotent)
-        - SO ist nicht is_subscription oder hat keine Lizenz-Produkte
-        """
-        for invoice in invoices:
-            if invoice.move_type != 'out_invoice':
-                continue
-            sos_to_mark = self.env['sale.order']
-            for line in invoice.invoice_line_ids:
-                if not line.product_id.wb_is_license_product:
-                    continue
-                so = line.sale_line_ids.order_id[:1]
-                if not so:
-                    continue
-                if not so.wb_is_license_sub:
-                    continue
-                if so._wb_is_upsell():
-                    # Odoos Upsell rechnet selbst anteilig (Rabatt je Zeile).
-                    continue
-                if so.wb_first_period_invoiced:
-                    continue
-                billing_cal = (line.product_id.wb_billing_calendar
-                               or 'monthly')
-                start = (so.start_date
-                         or invoice.invoice_date
-                         or fields.Date.context_today(so))
-                factor = self._wb_pro_rata_factor(start, billing_cal)
-                if factor >= 1.0:
-                    # start_date am 1. der Periode → kein Pro-Rata
-                    sos_to_mark |= so
-                    continue
-                first_end = self._wb_first_period_end(start, billing_cal)
-                days_first = (first_end - start).days + 1
-                days_full = self._wb_full_period_days(start, billing_cal)
-                line.price_unit = line.price_unit * factor
-                suffix = _(" (anteilig %(d)d/%(f)d Tage: %(s)s–%(e)s)") % {
-                    'd': days_first,
-                    'f': days_full,
-                    's': start.strftime('%d.%m.%Y'),
-                    'e': first_end.strftime('%d.%m.%Y'),
-                }
-                line.name = (line.name or line.product_id.name) + suffix
-                sos_to_mark |= so
-            for so in sos_to_mark:
-                so.wb_first_period_invoiced = True
+        return geaendert
 
 
 class SaleOrderLine(models.Model):

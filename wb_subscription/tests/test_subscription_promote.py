@@ -1,7 +1,7 @@
 """Tests für action_confirm-Override + Lizenz-Issuance-Idempotenz.
 
 Deckt ab:
-- _wb_first_period_end: Kalender-Quartale/Halbjahre/Jahr/Monat korrekt berechnet
+- Promote setzt keine eigenen Daten mehr, Lizenzplan muss ausgerichtet sein (#106)
 - _wb_promote_to_subscription: setzt is_subscription, plan_id, end_date, next_invoice_date
 - RedirectWarning wenn Lizenz-Produkt keinen Default-Plan hat
 - Idempotenz in _wb_issue_license_keys:
@@ -54,6 +54,7 @@ class TestSubscriptionPromote(TransactionCase):
                 'name': 'Monthly TEST',
                 'billing_period_value': 1,
                 'billing_period_unit': 'month',
+                'billing_first_day': True,  # Pflicht fuer Lizenzplaene (#106)
             })
             cls.product_template.wb_default_subscription_plan_id = cls.plan.id
 
@@ -81,58 +82,32 @@ class TestSubscriptionPromote(TransactionCase):
             })],
         })
 
-    # ---------------------------------------------------------- _wb_first_period_end
+    # ------------------------------------------- Startdatum/Plan (#106)
+    # Frueher: _wb_first_period_end (Kalenderperioden je wb_billing_calendar)
+    # und next_invoice_date auf den 1. der naechsten Periode. Beides entfaellt,
+    # Odoo richtet die Perioden ueber billing_first_day aus. Die Anteilsrechnung
+    # selbst pruefen test_pro_rata_invoice.py und test_subscription_period_payment.py.
 
-    def test_first_period_end_monthly(self):
-        SO = self.env['sale.order']
-        # Mitte Mai → Ende Mai
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 5, 15), 'monthly'),
-            date(2026, 5, 31),
-        )
-        # Februar (28 Tage) korrekt
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 2, 10), 'monthly'),
-            date(2026, 2, 28),
-        )
+    def test_promote_leaves_dates_to_odoo(self):
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        order = self._make_order()
+        order.action_confirm()
+        self.assertEqual(order.start_date, fields.Date.context_today(order))
+        self.assertEqual(order.next_invoice_date, order.start_date,
+                         "next_invoice_date setzt Odoo (Start), nicht mehr wb_subscription.")
+        self.assertFalse(order.end_date)
 
-    def test_first_period_end_quarterly_kalenderquartal(self):
-        SO = self.env['sale.order']
-        # 15.05. → Ende Q2 (Apr-Jun) = 30.06.
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 5, 15), 'quarterly'),
-            date(2026, 6, 30),
-        )
-        # 10.01. → Ende Q1 (Jan-Mär) = 31.03.
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 1, 10), 'quarterly'),
-            date(2026, 3, 31),
-        )
-        # 20.10. → Ende Q4 (Okt-Dez) = 31.12.
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 10, 20), 'quarterly'),
-            date(2026, 12, 31),
-        )
-
-    def test_first_period_end_biannual_kalenderhalbjahr(self):
-        SO = self.env['sale.order']
-        # 15.05. → Ende H1 (Jan-Jun) = 30.06.
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 5, 15), 'biannual'),
-            date(2026, 6, 30),
-        )
-        # 15.07. → Ende H2 (Jul-Dez) = 31.12.
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 7, 15), 'biannual'),
-            date(2026, 12, 31),
-        )
-
-    def test_first_period_end_yearly(self):
-        SO = self.env['sale.order']
-        self.assertEqual(
-            SO._wb_first_period_end(date(2026, 5, 15), 'yearly'),
-            date(2026, 12, 31),
-        )
+    def test_license_plan_must_be_aligned(self):
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        plan = self.env['sale.subscription.plan'].create({
+            'name': 'Ohne Ausrichtung', 'billing_period_value': 1,
+            'billing_period_unit': 'month', 'billing_first_day': False})
+        with self.assertRaises(ValidationError):
+            self.product_template.wb_default_subscription_plan_id = plan
+        with self.assertRaises(ValidationError):
+            self.plan.billing_first_day = False
 
     # ---------------------------------------------------------- _wb_promote_to_subscription
 

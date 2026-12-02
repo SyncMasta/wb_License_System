@@ -109,3 +109,76 @@ class TestLicenseInvoicePolicy(TransactionCase):
         _migration().migrate(self.env.cr, None)
         self.env.invalidate_all()
         self.assertEqual(lizenz.invoice_policy, 'delivery')
+
+
+MIGRATION_17 = (Path(__file__).resolve().parent.parent
+                / 'migrations' / '19.0.2.17.0' / 'post-migration.py')
+
+
+@tagged('wb_subscription', 'wb_invoice_policy', '-at_install', 'post_install')
+class TestMigrationPlanAlignment(TransactionCase):
+    """Migration 19.0.2.17.0: Lizenzplaene ausrichten, Dezember-Cron-Reste."""
+
+    def _migration(self):
+        spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_17_0', MIGRATION_17)
+        modul = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modul)
+        return modul
+
+    def _plan(self, name, unit='month'):
+        return self.env['sale.subscription.plan'].create({
+            'name': name, 'billing_period_value': 1, 'billing_period_unit': unit,
+            'billing_first_day': False})
+
+    def _lizenzprodukt(self, code, plan):
+        tmpl = self.env['product.template'].create({
+            'name': 'MIG %s' % code, 'type': 'service', 'recurring_invoice': True,
+            'wb_is_license_product': True, 'wb_technical_code': code})
+        # Altbestand ohne Ausrichtung: Pruefung umgehen wie vor 19.0.2.17.0
+        self.env.cr.execute(
+            "UPDATE product_template SET wb_default_subscription_plan_id = %s WHERE id = %s",
+            (plan.id, tmpl.id))
+        tmpl.invalidate_recordset()
+        return tmpl
+
+    def test_plans_aligned_or_copied(self):
+        eigen = self._plan('MIG eigen')
+        geteilt = self._plan('MIG geteilt')
+        woche = self._plan('MIG Woche', unit='week')
+        p_eigen = self._lizenzprodukt('MIGA', eigen)
+        p_geteilt = self._lizenzprodukt('MIGB', geteilt)
+        p_woche = self._lizenzprodukt('MIGC', woche)
+        plain = self.env['product.template'].create({
+            'name': 'MIG plain', 'type': 'service', 'recurring_invoice': True})
+        partner = self.env['res.partner'].create({'name': 'MIG Kunde'})
+        self.env['sale.order'].create({
+            'partner_id': partner.id, 'plan_id': geteilt.id,
+            'order_line': [(0, 0, {'product_id': plain.product_variant_id.id})]})
+
+        self._migration().migrate(self.env.cr, '19.0.2.16.0')
+        self.env.invalidate_all()
+
+        self.assertTrue(eigen.billing_first_day)
+        self.assertEqual(p_eigen.wb_default_subscription_plan_id, eigen)
+        self.assertFalse(geteilt.billing_first_day, "Geteilter Plan bleibt unberührt.")
+        kopie = p_geteilt.wb_default_subscription_plan_id
+        self.assertNotEqual(kopie, geteilt)
+        self.assertTrue(kopie.billing_first_day)
+        self.assertIn('(Lizenz)', kopie.name)
+        self.assertFalse(woche.billing_first_day)
+        self.assertEqual(p_woche.wb_default_subscription_plan_id, woche)
+
+        # Zweiter Lauf: keine weitere Kopie
+        anzahl = self.env['sale.subscription.plan'].search_count([])
+        self._migration().migrate(self.env.cr, '19.0.2.16.0')
+        self.assertEqual(self.env['sale.subscription.plan'].search_count([]), anzahl)
+
+    def test_cron_leftovers_removed(self):
+        cron = self.env['ir.cron'].create({
+            'name': 'Alt: Dezember', 'model_id': self.env.ref('sale.model_sale_order').id,
+            'state': 'code', 'code': 'model._cron_generate_renewal_invoices()',
+            'interval_number': 1, 'interval_type': 'days'})
+        aktion = cron.ir_actions_server_id
+        self._migration().migrate(self.env.cr, '19.0.2.16.0')
+        self.assertFalse(cron.exists())
+        self.assertFalse(aktion.exists())
