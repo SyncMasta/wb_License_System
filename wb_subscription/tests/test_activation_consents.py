@@ -14,6 +14,8 @@ Deckt:
 import os
 from datetime import timedelta
 
+from unittest.mock import patch
+
 from cryptography.fernet import Fernet
 from odoo import fields
 from odoo.tests import TransactionCase, tagged
@@ -208,8 +210,9 @@ class TestActivationConsents(TransactionCase):
         # Einwilligung trotzdem dokumentiert
         self.assertTrue(license.newsletter_optin_at)
         # Hinweis im Log (info), ohne die Adresse
-        with self.assertLogs('odoo.addons.wb_subscription.models.wb_license_key',
-                             level='INFO') as logs:
+        from odoo.addons.wb_subscription.models import wb_license_key as modul
+        with patch.object(modul._logger, 'info') as info:
             self.assertFalse(license._add_to_product_newsletter('news2@kunde.de'))
-        self.assertTrue(any('keine Newsletter-Liste' in line for line in logs.output))
-        self.assertFalse(any('news2@kunde.de' in line for line in logs.output))
+        meldungen = [c.args[0] % c.args[1:] for c in info.call_args_list]
+        self.assertTrue(any('keine Newsletter-Liste' in m for m in meldungen), meldungen)
+        self.assertFalse(any('news2@kunde.de' in m for m in meldungen))
