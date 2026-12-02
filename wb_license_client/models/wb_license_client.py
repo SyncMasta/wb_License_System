@@ -64,6 +64,8 @@ INSTALL_ANNOUNCE_THROTTLE_HOURS = 24
 # Nach einem fehlgeschlagenen Ping frühestens nach dieser Zeit erneut pingen;
 # bis dahin gilt der gespeicherte Zustand (min_cache_age_days unverändert).
 PING_RETRY_MINUTES = 15
+# Streuung der täglichen Ping-Uhrzeit je Datenbank (Stunden)
+PING_STREUUNG_STUNDEN = 24
 
 # Zusätzliche Ping-Pause im Arbeitsspeicher je Worker: {(dbname, product_code):
 # time.monotonic() des letzten Fehlschlags}. Der DB-Merker ``last_failed_check_at``
@@ -944,9 +946,10 @@ class WbLicenseClient(models.AbstractModel):
     def _cron_daily_ping(self):
         """Täglicher Cron: pingt alle konfigurierten Lizenzen.
 
-        Nach jedem Ping wird nextcall auf heute + 24h + random(0..4h)
-        gesetzt, damit nicht alle Kunden um 01:00 gleichzeitig den
-        Server überrennen.
+        Der Lauf schreibt seinen eigenen Cron-Datensatz nicht: Odoo 19 sperrt
+        einen laufenden Cron, ``write`` wirft dann ``UserError`` und rollt den
+        ganzen Lauf samt Ping-Ergebnissen zurück. Die Streuung der Startzeit
+        setzt ``_ping_startzeit_streuen`` einmalig (Installation, Update).
         """
         codes = self._get_all_configured_product_codes()
         for code in codes:
@@ -958,12 +961,24 @@ class WbLicenseClient(models.AbstractModel):
             except Exception as e:
                 _logger.exception("[wb_license_client] Ping for %s failed: %s", code, e)
 
+    @api.model
+    def _ping_startzeit_streuen(self):
+        """Legt den nächsten Ping auf jetzt + 1 h + Zufall (0..24 h).
+
+        Damit nicht alle Kunden zur selben Stunde den Lizenzserver anfragen.
+        Das 24-h-Intervall des Crons hält die Uhrzeit danach. Läuft der Cron
+        gerade (gesperrt), bleibt die Startzeit unverändert.
+        """
         cron = self.env.ref('wb_license_client.ir_cron_daily_ping', raise_if_not_found=False)
-        if cron:
-            jitter_hours = random.uniform(0, 4)
+        if not cron:
+            return
+        try:
+            # sudo: ir.cron ist nur für die Systemverwaltung schreibbar; aufgerufen wird nur aus
+            # Installations-Hook und Migration, geschrieben wird allein nextcall dieses einen Crons
             cron.sudo().nextcall = fields.Datetime.now() + timedelta(
-                hours=24 + jitter_hours,
-            )
+                hours=1 + random.uniform(0, PING_STREUUNG_STUNDEN))
+        except UserError:
+            _logger.info("[wb_license_client] Ping-Cron läuft gerade, Startzeit unverändert.")
 
 
 def license_required(product_code, min_cache_age_days=DEFAULT_MIN_CACHE_AGE_DAYS):

@@ -16,6 +16,7 @@ def _post_init_auto_lookup(env):
     manuellen Activate-Wizard zurueck. Niemals ein Module-Install
     blockieren.
     """
+    env['wb.license.client']._ping_startzeit_streuen()
     try:
         env['wb.license.client'].auto_lookup_all_installed()
     except Exception as e:

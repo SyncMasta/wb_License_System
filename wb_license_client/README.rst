@@ -120,5 +120,6 @@ Known Gotchas
   Odoo-Restarts dürfen den Cache nicht invalidieren.
 * ``unknown``-State toleriert 30 Tage Offline (DECISION v1.5). Kritische
   Methoden mit externen Kosten sollten ``min_cache_age_days=7`` setzen.
-* Cron läuft mit Jitter ± 4h — nicht wundern wenn ``nextcall`` nicht
-  exakt auf 01:00 steht.
+* Die Uhrzeit des täglichen Pings wird je Datenbank einmalig gestreut (Installation
+  und Update, 1–25 h ab dann); das 24-h-Intervall hält sie. Der laufende Cron
+  schreibt ``nextcall`` nie selbst (Odoo 19 sperrt laufende Crons).
