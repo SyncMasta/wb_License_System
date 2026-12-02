@@ -69,7 +69,7 @@ viele künftige Produkte (DATEV, DSGVO, weitere).
 
 - Lizenzschlüssel-Verwaltung mit Odoo-Instanz-Bindung
 - Zweistufiges Lizenzsystem: Public-Key + Secret Activation-Code (bcrypt)
-- Automatisierter Dezember-Renewal-Prozess
+- Abrechnung über Odoo-Abos, Lizenzlaufzeit folgt der bezahlten Periode (DECISIONS #102)
 - Trial-System mit Lead-Capture (7 Tage)
 - PDF-Lizenzzertifikate mit öffentlicher Verifikation
 - Kunden-Portal mit Self-Service
@@ -93,9 +93,9 @@ viele künftige Produkte (DATEV, DSGVO, weitere).
 | 9 | Staffelung | Mehrere Instanzen gegen Aufpreis | Monetarisierung Multi-Company |
 | 10 | Domain-Umzug | 1x/Jahr, Approval-Workflow durch Tobias | Flexibilität ohne Missbrauch |
 | 11 | Trial | 7 Tage, Lead-Capture-Pflicht | Conversion + Qualified Leads |
-| 12 | Rechnung Dezember | Draft auto-generiert, manuelle Freigabe | Tobias behält Kontrolle |
+| 12 | Rechnung | ~~Dezember-Draft~~ ersetzt durch Odoo-Abo-Rechnungen je Plan (DECISIONS #102) | Eine Abrechnung, keine Doppelrechnung |
 | 13 | Grace Period | Abgeleitet aus Odoo-Mahnstufen (`account_followup`) | Keine Parallel-Konfiguration, pflegbar im Standard |
-| 14 | Renewal-Datum | Immer 01.01. (anteilig bei Erstkauf) | Planbare Umsatzstruktur |
+| 14 | Renewal-Datum | Perioden am Periodenanfang ausgerichtet (Odoo „Align to Period Start“, anteilige Erstrechnung, DECISIONS #106) | Planbare Umsatzstruktur |
 | 15 | Dokumente | Lizenzzertifikat + EULA + erweiterte Rechnung | Komplette Palette |
 | 16 | Verifikation | Zweistufig: öffentlich Basis-Info mit reCAPTCHA, Portal für Details | Usability + Privacy |
 | 17 | Design | Weißer Hintergrund mit WB-Logo, Navy + Cyan als Akzente | Seriös, dokumentenwürdig |
@@ -798,7 +798,7 @@ Aktualisiert mit neuen Templates:
 | **Activation-Reminder 30d** | **`wb_activation_reminder_30d`** | **Kunde** | **Email** | **-** |
 | Renewal 60 Tage | `wb_renewal_reminder_60d` | Kunde | Email | - |
 | Renewal 30 Tage | `wb_renewal_reminder_30d` | Kunde | Email | - |
-| Rechnung versendet (Dez) | `wb_renewal_invoice` | Kunde | Email | Rechnungs-PDF |
+| Abo-Rechnung versendet | Odoo-Standard (sale_subscription) | Kunde | Email | Rechnungs-PDF |
 | Zahlungserinnerung/Mahnung | **Odoo `account_followup` Standard** | Kunde | Email | Mahnung (Odoo) |
 | Grace gestartet (wenn letzte Mahnstufe erreicht) | `wb_grace_started` | Kunde | Email+Telegram | - |
 | Grace letzter Tag | `wb_grace_last_day` | Kunde | Email | - |
@@ -1014,60 +1014,31 @@ Für Trials machen wir es einfacher: Der Trial-Key ist bereits
    → Trial-Key wird revoked
 ```
 
-### 9.3 Dezember-Renewal (mit Mahnstufen-Integration v1.2)
+### 9.3 Verlängerung über Odoo-Abos (ersetzt den Dezember-Renewal, DECISIONS #102-#106)
 
 ```
-1. Cron 01.12., 06:00 UTC:
-   → Für alle sale.subscription mit:
-     - state='open'
-     - auto_renew=True
-     - wb_is_license_sub=True
-   → account.move erzeugt, state='draft'
-     - invoice_date = 15.12.
-     - payment_term_id = aus Kunde-Stammdaten
-       (oder Default-Zahlungsbedingung)
-     - invoice_date_due = wird automatisch berechnet
-     - Zeilen: alle Abo-Zeilen + Lizenzschlüssel als Hinweis
+1. Bestätigter Lizenzauftrag ist ein Odoo-Abo (Plan vom Produkt, Option
+   „Align to Period Start“): Odoo erzeugt je Periode die Rechnung, die erste
+   anteilig bis zum Periodenende (z. B. Start 02.12. → bis 31.12.).
 
-2. Tobias 10.-15.12.:
-   → Dashboard zeigt "X Rechnungen zur Freigabe"
-   → Prüft auffällige (Storno, Rabatt)
-   → Bulk-Action: "Rechnungen freigeben" → state='posted'
-   → Template wb_renewal_invoice versendet
+2. Rechnung wird 'in_payment' oder 'paid' (Abgleich, Zahlung mit oder
+   ohne Buchungssatz):
+   → wb.license.key: valid_to = Ende der bezahlten Periode
+     (deferred_end_date der Rechnungszeile), Event 'renewal'
+   → nie aktivierter Schlüssel mit abgelaufenem Fenster: neuer Code (#99)
 
-3. Kunde zahlt bis zum Zahlungsziel
-   → Payment-Hook:
-   → sale.subscription verlängert (valid_to = Folgejahr 31.12.)
-   → wb.license.key:
-     - valid_to aktualisiert
-     - Event 'renewal' geloggt
-     - Neues Zertifikat generiert & versendet
+3. Periode vorbei, Abo läuft:
+   → Schlüssel bleibt 'active', bis die offene Rechnung der neuen Periode
+     14 Tage über ihr Zahlungsziel unbezahlt ist (#105); keine
+     Ablauf- oder Verlängerungs-Erinnerungen
 
-4. Wenn Kunde NICHT zahlt bis invoice_date_due:
-   → Odoo account_followup startet automatisch
-   → Mahnstufe 1 wird erreicht (z.B. nach 7 Tagen)
-     - Odoo sendet eigenes Mahnschreiben (nicht von uns!)
-     - partner.followup_status = 'in_need_of_action'
-     - Lizenz-Status bleibt 'active'
-   → Mahnstufe 2 wird erreicht (z.B. nach 21 Tagen)
-     - Wieder Odoo-Mahnung
-     - Immer noch kein Grace
-   → LETZTE Mahnstufe erreicht (z.B. nach 35 Tagen)
-     - partner.followup_status = 'with_overdue_invoices'
-     - Lizenz-Status: 'grace'
-     - Template wb_grace_started (von uns)
-     - Telegram an Tobias
-     - Client zeigt Banner
+4. Danach der bisherige Weg:
+   → account_followup 'with_overdue_invoices' → 'grace' (Template
+     wb_grace_started, Telegram), sonst 'expired'
+   → grace_until erreicht → 'expired' (Template wb_license_expired)
 
-5. Grace-Period läuft ab:
-   → grace_until ist erreicht (= Datum der letzten Mahnstufe + Puffer)
-   → Lizenz-Status: 'expired'
-   → Template wb_license_expired
-   → Client deaktiviert Lizenz-Features
-
-6. Bei verspäteter Zahlung (auch nach 'expired'):
-   → Tobias kann manuell reaktivieren
-   → Event 'reactivated' geloggt
+5. Gutschrift oder Zahlung zurückgenommen:
+   → nichts automatisch, Telegram + Aktivität am Schlüssel (#104)
 ```
 
 **Wichtig:** Die Mahn-Schreiben (Stufe 1, 2, 3) kommen aus Odoo-Standard
