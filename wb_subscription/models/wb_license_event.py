@@ -17,6 +17,7 @@ _logger = logging.getLogger(__name__)
 
 EVENT_TYPES = [
     ('key_generated', 'Key generiert'),
+    ('key_generated_manual', 'Key manuell erzeugt (Assistent)'),
     ('activation', 'Erstaktivierung erfolgreich'),
     ('activation_failed', 'Aktivierung fehlgeschlagen'),
     ('ticket_viewed', 'Ticket-Link geöffnet'),
