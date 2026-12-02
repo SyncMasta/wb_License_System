@@ -86,15 +86,28 @@ def _plaene_ausrichten(env):
                 "Period Start“ gestellt (Standardplan von %s).", plan.display_name,
                 plan.id, standard.ids)
             continue
-        kopie = plan.copy({'name': '%s (Lizenz)' % plan.name, 'billing_first_day': True})
-        # Name in jeder installierten Sprache, sonst stuende der englische
-        # Name auch in der deutschen Oberflaeche
-        sprachen = [code for code, _name in env['res.lang'].get_installed()]
-        kopie.update_field_translations('name', {
-            code: '%s (Lizenz)' % plan.with_context(lang=code).name for code in sprachen})
+        # Idempotent: die Kopie traegt eine XML-ID je Ursprungsplan
+        xmlid_name = 'plan_lizenz_%s' % plan.id
+        kopie = env.ref('wb_subscription.%s' % xmlid_name, raise_if_not_found=False)
+        if not kopie:
+            kopie = plan.copy({'name': '%s (Lizenz)' % plan.name, 'billing_first_day': True})
+            env['ir.model.data'].create({
+                'module': 'wb_subscription', 'name': xmlid_name, 'noupdate': True,
+                'model': kopie._name, 'res_id': kopie.id})
+            # Name in jeder installierten Sprache, sonst stuende der englische
+            # Name auch in der deutschen Oberflaeche
+            sprachen = [code for code, _name in env['res.lang'].get_installed()]
+            kopie.update_field_translations('name', {
+                code: '%s (Lizenz)' % plan.with_context(lang=code).name for code in sprachen})
+        vorhanden = {
+            (r.pricelist_id.id, r.applied_on, r.product_tmpl_id.id, r.product_id.id)
+            for r in Item.search([('plan_id', '=', kopie.id)])}
         neu = Item.browse()
         for regel in _lizenzregeln(env, plan, lizenz):
-            neu |= regel.copy({'plan_id': kopie.id})
+            schluessel = (regel.pricelist_id.id, regel.applied_on,
+                          regel.product_tmpl_id.id, regel.product_id.id)
+            if schluessel not in vorhanden:
+                neu |= regel.copy({'plan_id': kopie.id})
         standard.write({'wb_default_subscription_plan_id': kopie.id})
         _logger.info(
             "[wb_subscription] Migration 19.0.2.17.0: Plan %s (ID %s) wird auch ausserhalb "

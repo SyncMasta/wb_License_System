@@ -208,8 +208,10 @@ class TestMigrationPlanAlignment(TransactionCase):
 
         # Zweiter Lauf: keine weitere Kopie
         anzahl = self.env['sale.subscription.plan'].search_count([])
+        regeln = Item.search_count([])
         self._migration().migrate(self.env.cr, '19.0.2.16.0')
         self.assertEqual(self.env['sale.subscription.plan'].search_count([]), anzahl)
+        self.assertEqual(Item.search_count([]), regeln, "keine doppelten Preisregeln")
 
     def test_reminder_templates_updated_only_if_unchanged(self):
         v60 = self.env.ref('wb_subscription.mail_template_renewal_reminder_60d')
