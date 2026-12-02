@@ -198,15 +198,18 @@ class TestActivationConsents(TransactionCase):
         # Eine Prefix-Liste und die Service-Liste existieren: kein Rueckfall.
         self.env['mailing.list'].create({'name': '[TEST] Allgemeine Updates'})
         license, code = self._make_issued_license()
-        with self.assertLogs('odoo.addons.wb_subscription.models.wb_license_key',
-                             level='INFO') as logs:
-            result = license.activate_with_code(
-                code, 'kunde.example.com', 'db-uuid-6',
-                consents=self._consents(newsletter=True, email='news2@kunde.de'),
-            )
+        result = license.activate_with_code(
+            code, 'kunde.example.com', 'db-uuid-6',
+            consents=self._consents(newsletter=True, email='news2@kunde.de'),
+        )
         self.assertEqual(result['status'], 'ok', result)
-        self.assertTrue(any('keine Newsletter-Liste' in line for line in logs.output))
         self.assertFalse(self._newsletter_contact('news2@kunde.de'))
         license.invalidate_recordset()
         # Einwilligung trotzdem dokumentiert
         self.assertTrue(license.newsletter_optin_at)
+        # Hinweis im Log (info), ohne die Adresse
+        with self.assertLogs('odoo.addons.wb_subscription.models.wb_license_key',
+                             level='INFO') as logs:
+            self.assertFalse(license._add_to_product_newsletter('news2@kunde.de'))
+        self.assertTrue(any('keine Newsletter-Liste' in line for line in logs.output))
+        self.assertFalse(any('news2@kunde.de' in line for line in logs.output))
