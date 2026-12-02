@@ -24,7 +24,7 @@ import logging
 from datetime import date, timedelta
 
 from odoo import _, api, fields, models
-from odoo.exceptions import RedirectWarning
+from odoo.exceptions import RedirectWarning, UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -67,9 +67,11 @@ class SaleOrder(models.Model):
             order.wb_license_count = len(order.wb_license_key_ids)
 
     def _wb_compute_valid_to(self):
-        """Anteilige Erstlaufzeit bis 31.12. (DECISION #4).
+        """Rueckfall ohne Abo-Periode: Laufzeit bis 31.12. (alte DECISION #4).
 
-        Wenn schon im Dezember bestellt → bis 31.12. nächstes Jahr.
+        Nur noch fuer Aufrufe ohne bezahlte Abo-Rechnung (z. B. DEV-Angebot
+        von Hand); mit Abo gilt das Periodenende (#102). Wenn schon im
+        Dezember bestellt → bis 31.12. nächstes Jahr.
         """
         today = fields.Date.context_today(self)
         eoy = date(today.year, 12, 31)
@@ -82,9 +84,59 @@ class SaleOrder(models.Model):
         # Plan vor dem Bestaetigen setzen: Odoo 19 lehnt eine Order mit
         # wiederkehrendem Produkt ohne Plan schon in super() ab.
         self._wb_set_default_plan()
+        self._wb_check_license_order()
         res = super().action_confirm()
         self._wb_promote_to_subscription()
+        self._wb_adopt_renewed_keys()
         return res
+
+    def _wb_check_license_order(self):
+        """Lizenzauftraege nur mit ausgerichtetem Plan und wiederkehrenden
+        Lizenzprodukten bestaetigen (#106). Gilt auch fuer am Auftrag gewaehlte
+        Plaene und Verlaengerungen/Planwechsel; Upsells erben den Plan."""
+        for order in self.filtered('wb_is_license_sub'):
+            if 'plan_id' not in order._fields or order._wb_is_upsell():
+                continue
+            lizenz = order.order_line.product_id.filtered('wb_is_license_product')
+            nicht_wiederkehrend = lizenz.filtered(lambda p: not p.recurring_invoice)
+            if nicht_wiederkehrend:
+                raise UserError(_(
+                    "Lizenzprodukte werden als Abo verkauft und müssen "
+                    "wiederkehrend sein: %s", ', '.join(nicht_wiederkehrend.mapped('display_name'))))
+            plan = order.plan_id
+            if plan and (not plan.billing_first_day or plan.billing_period_unit == 'week'):
+                raise UserError(_(
+                    "Der Plan '%(plan)s' am Auftrag %(order)s braucht die Option „Align "
+                    "to Period Start“ und eine Periode in Monaten oder Jahren (#106).",
+                    plan=plan.display_name, order=order.name))
+
+    def _wb_predecessor_orders(self):
+        """Vorgaenger-Abos einer Verlaengerung (Kette ueber subscription_id)."""
+        self.ensure_one()
+        kette = self.browse()
+        vorgaenger = self.subscription_id
+        while vorgaenger and vorgaenger not in kette and vorgaenger != self:
+            kette |= vorgaenger
+            vorgaenger = vorgaenger.subscription_id
+        return kette
+
+    def _wb_adopt_renewed_keys(self):
+        """Odoo-Verlaengerung/Planwechsel (#107): Der neue Auftrag fuehrt das Abo
+        weiter, der alte ist '5_renewed'. Die Schluessel ziehen um
+        (sale_order_id), es entstehen keine neuen Schluessel oder Codes."""
+        if 'subscription_state' not in self._fields:
+            return
+        for order in self.filtered(lambda o: o.wb_is_license_sub and o.subscription_id
+                                   and not o._wb_is_upsell()
+                                   and o.subscription_state in ('3_progress', '4_paused')):
+            kette = order._wb_predecessor_orders()
+            # sudo: Schluessel gehoeren zum System, der Verkauf bestaetigt nur
+            keys = self.env['wb.license.key'].sudo().search([('sale_order_id', 'in', kette.ids)])
+            if keys:
+                keys.write({'sale_order_id': order.id})
+                _logger.info(
+                    "[wb_subscription] Verlaengerung %s: %d Schluessel von %s uebernommen.",
+                    order.name, len(keys), ', '.join(kette.mapped('name')))
 
     def _wb_set_default_plan(self):
         if 'plan_id' not in self._fields:
@@ -180,7 +232,7 @@ class SaleOrder(models.Model):
         return ('subscription_state' in self._fields
                 and self.subscription_state == '7_upsell')
 
-    def _wb_issue_license_keys(self, period_end=None):
+    def _wb_issue_license_keys(self, period_end=None, period_start=None):
         """Erzeugt oder verlängert für jede Lizenz-Zeile einen wb.license.key.
 
         ``period_end``: Ende der bezahlten Abo-Periode (aus den Rechnungszeilen,
@@ -300,11 +352,13 @@ class SaleOrder(models.Model):
                         f"⚠️ DEV-Zeile auf {self.name} ohne Instanz bezahlt. "
                         "Bitte DEV-Lizenz von Hand zuordnen.")
                     continue
-                instance._issue_dev_license(self, valid_to=period_end)
+                instance._issue_dev_license(self, valid_to=period_end, valid_from=period_start)
                 geaendert = True
                 continue
 
-            valid_from = fields.Date.context_today(self)
+            # Erstzahlung nach Periodenende (W1): valid_from darf nicht nach
+            # valid_to liegen, deshalb hoechstens der Periodenbeginn.
+            valid_from = min(filter(None, [fields.Date.context_today(self), period_start]))
             valid_to = period_end or self._wb_compute_valid_to()
             instance_limit = line.product_id.wb_instance_limit or 1
             grace_days = line.product_id.wb_activation_grace_days or 90

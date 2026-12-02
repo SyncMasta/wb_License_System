@@ -75,16 +75,17 @@ class WbDashboard(models.TransientModel):
             'issued_pending': Key.search_count([('state', '=', 'issued')]),
             'mrr': mrr,
             'arr': arr,
-            'expiring_30d': Key.search_count([
+            # Laufende Abos verlaengern sich selbst und laufen nicht ab (#105)
+            'expiring_30d': len(Key.search([
                 ('state', 'in', ('active', 'grace')),
                 ('valid_to', '<=', today + timedelta(days=30)),
                 ('valid_to', '>=', today),
-            ]),
-            'expiring_60d': Key.search_count([
+            ]).filtered(lambda k: not k._wb_running_subscription())),
+            'expiring_60d': len(Key.search([
                 ('state', 'in', ('active', 'grace')),
                 ('valid_to', '<=', today + timedelta(days=60)),
                 ('valid_to', '>', today + timedelta(days=30)),
-            ]),
+            ]).filtered(lambda k: not k._wb_running_subscription())),
             'pending_migrations': self.env['wb.license.migration.request'].search_count(
                 [('state', '=', 'pending')]),
             'pending_tickets': self.env['wb.activation.ticket'].search_count(

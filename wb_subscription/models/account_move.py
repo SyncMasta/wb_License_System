@@ -156,14 +156,14 @@ class AccountMove(models.Model):
         return posted
 
     def _wb_license_orders_with_period(self):
-        """Map each license order of this invoice to the paid period end.
+        """Map each license order of this invoice to the paid period.
 
         Odoo 19 EE writes the invoiced subscription period on the invoice
         lines (``subscription_id``, ``deferred_start_date``,
         ``deferred_end_date``, see sale_subscription
-        ``sale.order.line._prepare_invoice_line``). The latest
-        ``deferred_end_date`` of the order's license lines is the end of the
-        paid period. Orders without such a line map to ``None``.
+        ``sale.order.line._prepare_invoice_line``). Result per order:
+        ``(earliest deferred_start_date, latest deferred_end_date)`` of its
+        license lines, ``(None, None)`` without such a line.
         """
         self.ensure_one()
         result = {}
@@ -171,12 +171,12 @@ class AccountMove(models.Model):
             if not line.product_id.wb_is_license_product:
                 continue
             for order in line.sale_line_ids.order_id:
-                ende = line.deferred_end_date if line.subscription_id else None
-                bisher = result.get(order)
-                if ende and (not bisher or ende > bisher):
-                    result[order] = ende
-                else:
-                    result.setdefault(order, None)
+                start, ende = result.get(order, (None, None))
+                if line.subscription_id and line.deferred_end_date:
+                    ende = max(filter(None, [ende, line.deferred_end_date]))
+                    if line.deferred_start_date:
+                        start = min(filter(None, [start, line.deferred_start_date]))
+                result[order] = (start, ende)
         return result
 
     @staticmethod
@@ -196,10 +196,11 @@ class AccountMove(models.Model):
         move = move.sudo()
         geaendert = False
         fehler = []
-        for order, period_end in move._wb_license_orders_with_period().items():
+        for order, (period_start, period_end) in move._wb_license_orders_with_period().items():
             try:
                 with move.env.cr.savepoint():
-                    geaendert |= bool(order._wb_issue_license_keys(period_end=period_end))
+                    geaendert |= bool(order._wb_issue_license_keys(
+                        period_end=period_end, period_start=period_start))
             except Exception as e:
                 _logger.exception(
                     "[wb_subscription] License-Issuance auf Rechnung %s für "
@@ -207,8 +208,10 @@ class AccountMove(models.Model):
                 fehler.append(order.name)
         # sudo: Marker-Felder sind readonly und gehoeren zum System, der
         # Zahlungs-Hook laeuft oft im Kontext eines Buchhaltungsbenutzers.
-        if geaendert:
-            move.sudo().write({'wb_license_extended': True, 'wb_reversal_notified': False})
+        if geaendert or move.wb_license_extended:
+            # Wieder bezahlt (auch ohne neue Verlaengerung, W4): eine spaetere
+            # Ruecklastschrift soll erneut gemeldet werden.
+            move.write({'wb_license_extended': True, 'wb_reversal_notified': False})
         if fehler:
             move._wb_notify_issuance_failed(fehler)
 

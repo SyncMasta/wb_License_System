@@ -22,6 +22,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 from freezegun import freeze_time
 from odoo import fields
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 START = '2026-12-02'
@@ -379,11 +380,144 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         self.assertEqual(len(self._activities(move)), 1)
         self.assertEqual(self.telegram.call_count, 1)
 
-    def test_no_change_keeps_reversal_marker(self):
-        """W2: Marker nur zuruecksetzen, wenn wirklich verlaengert wurde."""
+    def test_marker_only_with_issuance_or_repayment(self):
+        """W2/W4: Der Meldemarker wird zurueckgesetzt, wenn die Rechnung
+        Lizenzen ausgestellt hat und (wieder) bezahlt ist; eine Rechnung, die
+        nie etwas ausgestellt hat, setzt nichts."""
+        order = self._order()
+        move, _ende = self._invoice(order)
+        with patch.object(type(order), '_wb_issue_license_keys', return_value=False):
+            move._invoice_paid_hook()
+        self.assertFalse(move.wb_license_extended)
+        self._register(move, self.journal_zwischen)
+        self.assertTrue(move.wb_license_extended)
+        move.sudo().write({'wb_reversal_notified': True})
+        # Wieder bezahlt gemeldet, ohne neue Verlaengerung: Marker zurueck, damit
+        # eine spaetere Ruecklastschrift erneut gemeldet wird (W4). Vorher blieb
+        # er stehen, das unterdrueckte die zweite Meldung.
+        move._invoice_paid_hook()
+        self.assertFalse(move.wb_reversal_notified)
+
+    def test_unreconcile_reconcile_unreconcile_notifies_twice(self):
+        """W4: Loesen → neu abgleichen → Ruecklastschrift meldet erneut."""
         order = self._order()
         move, _ende = self._invoice(order)
         self._register(move, self.journal_zwischen)
-        move.sudo().write({'wb_reversal_notified': True})
-        move._invoice_paid_hook()  # schon verlaengert, nichts zu tun
-        self.assertTrue(move.wb_reversal_notified)
+        key = self._key(order)
+        move.line_ids.remove_move_reconcile()
+        self.assertEqual(self.telegram.call_count, 1)
+        self._register(move, self.journal_zwischen)
+        self.assertFalse(move.wb_reversal_notified)
+        move.line_ids.remove_move_reconcile()
+        self.assertEqual(self.telegram.call_count, 2)
+        self.assertEqual(len(self._activities(key)), 2)
+
+    # ------------------------------------------------- Erstzahlung spaet (W1)
+
+    def test_first_payment_after_period_end(self):
+        with freeze_time('2026-12-20'):
+            order = self._order()
+            move, ende = self._invoice(order)
+        self.assertEqual(ende, date(2026, 12, 31))
+        with freeze_time('2027-01-03'):
+            self._register(move, self.journal_zwischen)
+        key = self._key(order)
+        self.assertEqual(len(key), 1, "Schluessel trotz Zahlung nach Periodenende")
+        self.assertEqual(key.valid_from, date(2026, 12, 20))
+        self.assertEqual(key.valid_to, date(2026, 12, 31))
+
+    # ------------------------------------------------- Bestaetigen (W2)
+
+    def test_confirm_rejects_unaligned_plan_and_non_recurring(self):
+        plan = self.env['sale.subscription.plan'].create({
+            'name': 'PERP ohne', 'billing_period_value': 1,
+            'billing_period_unit': 'month', 'billing_first_day': False})
+        order = self.env['sale.order'].sudo().create({
+            'partner_id': self.partner.id, 'plan_id': plan.id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 1})],
+        })
+        with self.assertRaises(UserError):
+            order.action_confirm()
+        einmalig = self.env['product.template'].create({
+            'name': 'PERP einmalig', 'wb_is_license_product': True,
+            'wb_technical_code': 'PERE', 'type': 'service'}).product_variant_id
+        order2 = self.env['sale.order'].sudo().create({
+            'partner_id': self.partner.id, 'plan_id': self.plans['monat'].id,
+            'order_line': [(0, 0, {'product_id': self.product.id, 'product_uom_qty': 1}),
+                           (0, 0, {'product_id': einmalig.id, 'product_uom_qty': 1})],
+        })
+        with self.assertRaises(UserError):
+            order2.action_confirm()
+
+    # ------------------------------------------- Verlaengerung/Planwechsel (W3)
+
+    def _renewal(self, order, plan=None):
+        move, _ende = self._invoice(order)
+        self._register(move, self.journal_zwischen)
+        key = self._key(order)
+        renewal = self.env['sale.order'].browse(order.prepare_renewal_order()['res_id'])
+        if plan:
+            renewal.plan_id = self.plans[plan]
+        renewal.action_confirm()
+        self.assertEqual(order.subscription_state, '5_renewed')
+        return key, renewal
+
+    def test_renewal_same_plan_keeps_key(self):
+        order = self._order()
+        key, renewal = self._renewal(order)
+        self.assertEqual(key.sale_order_id, renewal, "Schluessel zieht zum Nachfolger um")
+        self.assertEqual(key._wb_running_subscription(), renewal)
+        with freeze_time('2027-01-01'):
+            move, ende = self._invoice(renewal)
+            self._register(move, self.journal_zwischen)
+        self.assertEqual(self.env['wb.license.key'].search_count([
+            ('sale_order_id', 'in', (order | renewal).ids)]), 1, "kein neuer Schluessel")
+        self.assertEqual(key.valid_to, ende)
+        self.assertEqual(self._events(key, 'key_generated'), 1)
+
+    def test_plan_change_month_to_year(self):
+        order = self._order()
+        key, renewal = self._renewal(order, plan='jahr')
+        self.assertEqual(renewal.plan_id, self.plans['jahr'])
+        with freeze_time('2027-01-01'):
+            move, ende = self._invoice(renewal)
+            self._register(move, self.journal_zwischen)
+        self.assertEqual(ende, date(2027, 12, 31))
+        self.assertEqual(key.valid_to, ende)
+        self.assertEqual(len(self.env['wb.license.key'].search([
+            ('sale_order_id', 'in', (order | renewal).ids)])), 1)
+
+    # ------------------------------------------------- Bestand und Dashboard
+
+    def test_keys_without_order_unchanged_by_state_cron(self):
+        """Die Schluessel auf my. haben kein sale_order_id (NFR/manuell): der
+        Zustands-Cron behandelt sie wie bisher (laufend → bleibt aktiv)."""
+        key = self.env['wb.license.key'].create({
+            'product_id': self.product.id, 'partner_id': self.partner.id,
+            'state': 'active', 'activated_at': fields.Datetime.now(),
+            'valid_from': date(2026, 1, 1), 'valid_to': date(2027, 6, 30),
+        })
+        self.assertFalse(key._wb_running_subscription())
+        self.env['wb.license.key']._cron_update_states()
+        self.assertEqual(key.state, 'active')
+        self.assertEqual(key.valid_to, date(2027, 6, 30))
+
+    def test_dashboard_expiring_ignores_running_subscriptions(self):
+        before = self.env['wb.dashboard']._kpi_data()['expiring_30d']
+        self._bezahlte_erste_periode()  # valid_to 31.12., laufendes Abo
+        self.assertEqual(self.env['wb.dashboard']._kpi_data()['expiring_30d'], before)
+        self.env['wb.license.key'].create({
+            'product_id': self.product.id, 'partner_id': self.partner.id,
+            'state': 'active', 'activated_at': fields.Datetime.now(),
+            'valid_from': date(2026, 1, 1), 'valid_to': date(2026, 12, 31),
+        })
+        self.assertEqual(self.env['wb.dashboard']._kpi_data()['expiring_30d'], before + 1)
+
+    def test_reversed_invoice_not_counted_as_open(self):
+        order, key = self._bezahlte_erste_periode()
+        with freeze_time('2027-01-02'):
+            move2, _ende = self._invoice(order, due=date(2027, 1, 3))
+            move2._reverse_moves(cancel=True)
+        self.assertEqual(move2.payment_state, 'reversed')
+        # ohne offene Rechnung zaehlt valid_to + 14
+        self.assertEqual(key._wb_abo_zahlfrist(order), date(2027, 1, 14))

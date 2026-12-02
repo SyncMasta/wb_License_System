@@ -183,6 +183,8 @@ class ProductTemplate(models.Model):
              "niemand eingetragen. Ablauf oder Widerruf der Lizenz meldet von "
              "dieser Liste nicht ab (Einwilligung unabhaengig von der Lizenz).",
     )
+    # TOT seit 19.0.2.17.0 (#106): ohne Wirkung, nur noch fuer vorhandene
+    # Daten. In einer spaeteren Version entfernen.
     wb_billing_calendar = fields.Selection(
         [
             ('monthly',   'Monatlich (1.–letzter Tag des Monats)'),

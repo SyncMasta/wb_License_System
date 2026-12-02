@@ -1584,7 +1584,8 @@ class WbLicenseKey(models.Model):
             'bound_db_uuid': self.bound_db_uuid,
             'activated_fingerprint': gen.compute_fingerprint(
                 self.bound_domain or '', self.bound_db_uuid),
-            'valid_from': fields.Date.context_today(self),
+            # nicht nach valid_to: Upgrade-Zahlung kann nach Periodenende kommen (W1)
+            'valid_from': min(filter(None, [fields.Date.context_today(self), self.valid_to])),
             'valid_to': self.valid_to,
             'activated_at': now,
             'activation_hash_method': 'upgrade',
@@ -1766,6 +1767,14 @@ class WbLicenseKey(models.Model):
             return order.browse()
         if order.subscription_state == '7_upsell':
             order = order.subscription_id
+        # Verlaengert/Plan gewechselt (#107): dem Nachfolger folgen, falls die
+        # Schluessel (noch) am alten Auftrag haengen
+        gesehen = order.browse()
+        while order and order.subscription_state == '5_renewed' and order not in gesehen:
+            gesehen |= order
+            order = order.search([('subscription_id', '=', order.id),
+                                  ('subscription_state', 'in', ('3_progress', '4_paused', '5_renewed'))],
+                                 limit=1)
         if order.is_subscription and order.subscription_state in ('3_progress', '4_paused'):
             return order
         return order.browse()
@@ -1786,7 +1795,10 @@ class WbLicenseKey(models.Model):
             ('move_id.state', '=', 'posted'),
             ('deferred_end_date', '>', self.valid_to),
         ])
-        offen = lines.move_id.filtered(lambda m: m.payment_state not in ('paid', 'in_payment'))
+        # Offen = gebucht, nicht bezahlt/gutgeschrieben, Restbetrag > 0
+        offen = lines.move_id.filtered(
+            lambda m: m.payment_state not in ('paid', 'in_payment', 'reversed')
+            and not m.currency_id.is_zero(m.amount_residual))
         faellig = [m.invoice_date_due or m.invoice_date for m in offen if m.invoice_date_due or m.invoice_date]
         stichtag = min(faellig) if faellig else self.valid_to
         return stichtag + timedelta(days=kulanz)

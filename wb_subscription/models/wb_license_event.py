@@ -120,14 +120,14 @@ class WbLicenseEvent(models.Model):
 
     @api.model
     def _cron_apply_retention(self):
-        """Zwei Stufen, bewusst getrennt.
+        """Drei Stufen, bewusst getrennt.
 
         1. Nach 90 Tagen werden IP und User-Agent genullt. Das Event selbst
            bleibt: es traegt den Nachweis, dass etwas passiert ist, und den
            braucht man auch nach Jahren noch (Aktivierung, Sperrung, NFR).
-        3. Unbestaetigte Newsletter-Anfragen (Double-Opt-In, #100) werden nach
+        2. Unbestaetigte Newsletter-Anfragen (Double-Opt-In, #100) werden nach
            30 Tagen geloescht (Adresse und Zeitpunkt am Schluessel, Events).
-        2. Nach 400 Tagen werden reine ``ping``-Events geloescht. Sie sind die
+        3. Nach 400 Tagen werden reine ``ping``-Events geloescht. Sie sind die
            Masse (rund vier pro Mandant und Tag) und haben nach Ablauf keinen
            Aussagewert mehr. Alle anderen Event-Typen bleiben erhalten.
 
