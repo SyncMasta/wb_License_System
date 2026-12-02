@@ -180,13 +180,15 @@ class TestSubscriptionPromote(TransactionCase):
                           sale_order_id=None):
         code = self.gen.generate_activation_code()
         Key = self.env['wb.license.key'].sudo()
+        valid_to = valid_to or date(2026, 12, 31)
         vals = {
             'product_id': self.product.id,
             'partner_id': self.partner.id,
             'sale_order_id': sale_order_id,
             'state': state,
-            'valid_from': date(2026, 1, 1),
-            'valid_to': valid_to or date(2026, 12, 31),
+            # Laufzeit = Kalenderjahr von valid_to (_check_validity_range)
+            'valid_from': date(valid_to.year, 1, 1),
+            'valid_to': valid_to,
             'activation_hash': self.gen.hash_activation_code(code),
             'activation_expires_at': fields.Datetime.now() + timedelta(days=90),
         }
