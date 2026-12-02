@@ -233,10 +233,15 @@ Code bleibt einer, die Grenze steht an der Variante.
    Produkt-Modul setzt ihn über `_wb_license_max_users(code)` durch.
 4. Abo-Preise je Plan als Regeln am Template (`subscription_rule_ids`,
    `product.pricelist.item` mit `plan_id`, `applied_on = 0_product_variant`,
-   fester Preis). Jahrespreis = 10 Monatsraten.
-5. `wb_default_subscription_plan_id` = Monatlich. `wb_billing_calendar` gilt
-   für das ganze Template (Jahresabo bekommt deshalb eine anteilige
-   Erstrechnung bis Monatsende).
+   fester Preis), und zwar **am ausgerichteten Plan**, den das Produkt als
+   Standardplan nutzt (z. B. „Jährlich (Lizenz)“). Jahrespreis = 10 Monatsraten.
+5. `wb_default_subscription_plan_id` = Monatlich oder Jährlich. Der Plan
+   **muss „Align to Period Start“ (`billing_first_day`) haben** und in Monaten
+   oder Jahren laufen (Prüfung am Produkt, am Plan und beim Bestätigen, #106).
+   Odoo rechnet die erste Periode anteilig bis zum Periodenende (Monatsplan
+   bis Monatsende, Jahresplan bis 31.12.). Das Produkt muss wiederkehrend sein
+   und nach Bestellung abgerechnet werden (#101). `wb_billing_calendar` ist
+   ohne Wirkung.
 6. `sale_ok` erst nach Freigabe setzen.
 
 Ein Test per Klick (`/api/license/trial`) bekommt immer das größte Paket

@@ -213,7 +213,8 @@
         </record>
 
         <!-- =============================================== -->
-        <!-- Renewal-Flow                                    -->
+        <!-- Renewal-Erinnerung (nur Lizenzen ohne laufendes Abo, #105;
+             Text in Bestandsdatenbanken per Migration 19.0.2.17.0) -->
         <!-- =============================================== -->
 
         <record id="mail_template_renewal_reminder_60d" model="mail.template">
@@ -231,9 +232,8 @@
                         läuft am <strong t-out="object.valid_to"/> aus.
                     </p>
                     <p>
-                        Im Dezember senden wir Ihnen automatisch die Renewal-Rechnung
-                        für das Folgejahr. Wenn Sie nicht verlängern möchten, antworten
-                        Sie einfach auf diese Mail.
+                        Wenn Sie verlängern möchten, antworten Sie einfach auf diese
+                        Mail. Wir schicken Ihnen dann ein Angebot.
                     </p>
                     <p>Viele Grüße<br/>WISSEN BERATUNG</p>
                 </div>
@@ -256,9 +256,8 @@
                         ab (<t t-out="object.valid_to"/>).
                     </p>
                     <p>
-                        Die Renewal-Rechnung wird im Dezember automatisch erstellt.
-                        Bitte sorgen Sie für rechtzeitige Begleichung — bei überfälliger
-                        Rechnung wird die Lizenz nach Ablauf der Mahnstufen gesperrt.
+                        Für eine Verlängerung antworten Sie einfach auf diese Mail.
+                        Ohne Verlängerung endet die Lizenz zum genannten Datum.
                     </p>
                     <p>Viele Grüße<br/>WISSEN BERATUNG</p>
                 </div>

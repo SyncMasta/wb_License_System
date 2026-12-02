@@ -154,9 +154,30 @@ class TestMigrationPlanAlignment(TransactionCase):
         self.env['sale.order'].create({
             'partner_id': partner.id, 'plan_id': geteilt.id,
             'order_line': [(0, 0, {'product_id': plain.product_variant_id.id})]})
+        # Abo-Preise am geteilten Plan: Lizenz-Variante 290 (K1), anderes
+        # Produkt 89 (darf nicht mit umziehen)
+        pricelist = self.env['product.pricelist'].create({'name': 'MIG Preise'})
+        Item = self.env['product.pricelist.item']
+        Item.create({'pricelist_id': pricelist.id, 'plan_id': geteilt.id,
+                     'applied_on': '0_product_variant',
+                     'product_tmpl_id': p_geteilt.id,
+                     'product_id': p_geteilt.product_variant_id.id,
+                     'compute_price': 'fixed', 'fixed_price': 290.0})
+        Item.create({'pricelist_id': pricelist.id, 'plan_id': geteilt.id,
+                     'applied_on': '1_product', 'product_tmpl_id': plain.id,
+                     'compute_price': 'fixed', 'fixed_price': 89.0})
+        variante = p_geteilt.product_variant_id
+        preis_alt = pricelist._get_product_price(variante, 1.0, plan_id=geteilt.id)
+        self.assertEqual(preis_alt, 290.0)
 
         self._migration().migrate(self.env.cr, '19.0.2.16.0')
         self.env.invalidate_all()
+
+        kopie = p_geteilt.wb_default_subscription_plan_id
+        self.assertEqual(pricelist._get_product_price(variante, 1.0, plan_id=kopie.id),
+                         preis_alt, "Gleicher Abo-Preis auf altem und neuem Plan (K1).")
+        self.assertFalse(Item.search_count([('plan_id', '=', kopie.id),
+                                            ('product_tmpl_id', '=', plain.id)]))
 
         self.assertTrue(eigen.billing_first_day)
         self.assertEqual(p_eigen.wb_default_subscription_plan_id, eigen)
@@ -172,6 +193,21 @@ class TestMigrationPlanAlignment(TransactionCase):
         anzahl = self.env['sale.subscription.plan'].search_count([])
         self._migration().migrate(self.env.cr, '19.0.2.16.0')
         self.assertEqual(self.env['sale.subscription.plan'].search_count([]), anzahl)
+
+    def test_reminder_templates_updated_only_if_unchanged(self):
+        v60 = self.env.ref('wb_subscription.mail_template_renewal_reminder_60d')
+        v30 = self.env.ref('wb_subscription.mail_template_renewal_reminder_30d')
+        alt60 = ('<div><p>Guten Tag</p><p>\n   Im Dezember senden wir Ihnen automatisch '
+                 'die Renewal-Rechnung\n für das Folgejahr. Wenn Sie nicht verlängern '
+                 'möchten, antworten\n Sie einfach auf diese Mail.\n</p></div>')
+        v60.body_html = alt60
+        v30.body_html = '<div><p>Im Dezember von Hand geändert.</p></div>'
+        self._migration().migrate(self.env.cr, '19.0.2.16.0')
+        self.env.invalidate_all()
+        self.assertNotIn('Dezember', str(v60.body_html))
+        self.assertIn('Wir schicken Ihnen dann ein Angebot', str(v60.body_html))
+        self.assertIn('Guten Tag', str(v60.body_html))
+        self.assertIn('von Hand geändert', str(v30.body_html), "Eigene Texte bleiben.")
 
     def test_cron_leftovers_removed(self):
         cron = self.env['ir.cron'].create({
