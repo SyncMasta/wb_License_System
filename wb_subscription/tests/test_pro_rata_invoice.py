@@ -38,6 +38,8 @@ class TestProRataInvoice(TransactionCase):
             'wb_billing_calendar': 'monthly',
             'list_price': 100.0,
             'type': 'service',
+            'recurring_invoice': True,
+            'invoice_policy': 'order',
         }).product_variant_id
 
         cls.product_quarterly = cls.env['product.template'].create({
@@ -47,7 +49,22 @@ class TestProRataInvoice(TransactionCase):
             'wb_billing_calendar': 'quarterly',
             'list_price': 300.0,
             'type': 'service',
+            'recurring_invoice': True,
+            'invoice_policy': 'order',
         }).product_variant_id
+
+        # Lizenz-Auftraege werden beim Bestaetigen zum Abo (Plan vom Produkt).
+        # invoice_policy steht ausdruecklich da, weil die Datenbank einen
+        # anderen Standard haben kann (auf s02: 'delivery').
+        if cls.has_subscription:
+            plan = cls.env['sale.subscription.plan'].create({
+                'name': 'Monthly TPR',
+                'billing_period_value': 1,
+                'billing_period_unit': 'month',
+            })
+            (cls.product_monthly | cls.product_quarterly).product_tmpl_id.write({
+                'wb_default_subscription_plan_id': plan.id,
+            })
 
         cls.partner = cls.env['res.partner'].create({
             'name': 'Pro-Rata-Test-Kunde',
@@ -141,7 +158,11 @@ class TestProRataInvoice(TransactionCase):
     # ----------------------------------------------- Override-Anwendungs-Tests
 
     def _make_invoice(self, product, start_date, list_price=100.0):
-        """Setzt SO an mit start_date + erzeugt Rechnung manuell."""
+        """Setzt SO an mit start_date, bestaetigt sie und erzeugt die Rechnung.
+
+        Bestaetigen ist noetig: Ein Angebot im Entwurf hat in Odoo 19 nichts
+        zu fakturieren (qty_to_invoice = 0).
+        """
         SO = self.env['sale.order'].sudo()
         order = SO.create({
             'partner_id': self.partner.id,
@@ -153,11 +174,8 @@ class TestProRataInvoice(TransactionCase):
         })
         if 'start_date' in order._fields:
             order.start_date = start_date
-        # Mark as license-sub (bypass action_confirm to skip RedirectWarning)
-        order.wb_is_license_sub = True
-        order.action_confirm() if False else None
-        # _wb_is_license_sub is computed from order_line products,
-        # already True via product.wb_is_license_product
+        order.action_confirm()
+        self.assertTrue(order.wb_is_license_sub)
         invoices = order._create_invoices()
         return order, invoices
 
@@ -237,6 +255,7 @@ class TestProRataInvoice(TransactionCase):
             'name': 'Plain Service',
             'type': 'service',
             'list_price': 50.0,
+            'invoice_policy': 'order',
         }).product_variant_id
 
         SO = self.env['sale.order'].sudo()
@@ -257,6 +276,7 @@ class TestProRataInvoice(TransactionCase):
         })
         if 'start_date' in order._fields:
             order.start_date = date(2026, 5, 15)
+        order.action_confirm()
         invoices = order._create_invoices()
         license_line = invoices[:1].invoice_line_ids.filtered(
             lambda l: l.product_id == self.product_monthly)
