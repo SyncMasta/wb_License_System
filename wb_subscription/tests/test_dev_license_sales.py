@@ -231,6 +231,33 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         self.assertIn('nach Bestellung', str(cm.exception))
         self.assertFalse(dev.converted_to_license_id)
 
+    def test_paid_dev_subscription_invoice_sets_period(self):
+        """DEV-Zeile auf der Abo-Rechnung: Key unter dem Produktivprodukt bis
+        zum Periodenende (#91, #102), zweite Periode verlaengert denselben Key."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        inst = self._staging_instance()
+        order = self.env['sale.order'].browse(inst.action_create_dev_quotation()['res_id'])
+        order.action_confirm()
+        move = order._create_invoices()
+        line = move.invoice_line_ids.filtered(
+            lambda l: l.product_id == self.dev_tmpl.product_variant_id)
+        self.assertTrue(line.deferred_end_date)
+        move.write({'payment_state': 'paid'})
+        dev = inst.dev_license_id
+        self.assertTrue(dev)
+        self.assertEqual(dev.product_id, self.license.product_id)
+        self.assertEqual(dev.valid_to, line.deferred_end_date)
+
+        move.action_post()
+        move2 = order._create_invoices()
+        ende2 = move2.invoice_line_ids.filtered(
+            lambda l: l.product_id == self.dev_tmpl.product_variant_id).deferred_end_date
+        move2.write({'payment_state': 'paid'})
+        self.assertEqual(dev.valid_to, ende2)
+        self.assertEqual(self.env['wb.license.key'].search_count(
+            [('parent_license_id', '=', self.license.id)]), 1)
+
     def test_migration_releases_and_next_copy_claims(self):
         _inst, _order, dev = self._paid_dev_license()
         migration = self.env['wb.license.migration.request'].create({

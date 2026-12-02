@@ -215,7 +215,8 @@ class SaleOrder(models.Model):
         - is_subscription = True
         - plan_id = Default vom Produkt
         - start_date = today (falls leer)
-        - end_date = _wb_compute_valid_to() (= 31.12. dieses/nächsten Jahres)
+        - kein end_date: das Abo laeuft offen, jede bezahlte Abo-Rechnung
+          verlaengert die Schluessel bis zum Ende ihrer Periode (#102)
         - next_invoice_date = 1. der nächsten Kalenderperiode
         """
         for order in self.filtered('wb_is_license_sub'):
@@ -250,8 +251,6 @@ class SaleOrder(models.Model):
             )
             if 'start_date' in order._fields and not order.start_date:
                 order.start_date = start
-            if 'end_date' in order._fields and not order.end_date:
-                order.end_date = order._wb_compute_valid_to()
             # next_invoice_date = 1. der nächsten Kalenderperiode
             if 'next_invoice_date' in order._fields and not order.next_invoice_date:
                 billing_cal = license_lines[0].product_id.wb_billing_calendar or 'monthly'
@@ -259,10 +258,9 @@ class SaleOrder(models.Model):
                 order.next_invoice_date = first_period_end + timedelta(days=1)
             _logger.info(
                 "[wb_subscription] Subscription-Promote für %s: plan=%s, "
-                "end_date=%s, next_invoice_date=%s",
+                "next_invoice_date=%s",
                 order.name,
                 order.plan_id.display_name if order.plan_id else '-',
-                order.end_date if 'end_date' in order._fields else '-',
                 order.next_invoice_date if 'next_invoice_date' in order._fields else '-',
             )
 
@@ -271,14 +269,24 @@ class SaleOrder(models.Model):
         return ('subscription_state' in self._fields
                 and self.subscription_state == '7_upsell')
 
-    def _wb_issue_license_keys(self):
+    def _wb_issue_license_keys(self, period_end=None):
         """Erzeugt oder verlängert für jede Lizenz-Zeile einen wb.license.key.
 
-        Idempotent über state-basiertes Lookup pro (sale_order, product):
+        ``period_end``: Ende der bezahlten Abo-Periode (aus den Rechnungszeilen,
+        ``deferred_end_date``, siehe account_move.py). Mit Periode (#102):
+
+        - kein Key            → neuer Key bis period_end
+        - valid_to >= period_end → nichts zu tun (idempotent)
+        - sonst (issued/active/grace/expired) → action_renew bis period_end;
+          nie aktivierter Key mit abgelaufenem Fenster bekommt einen neuen Code
+        - revoked/cancelled   → keine Auto-Reaktivierung
+
+        Ohne Periode (Aufruf ohne Abo-Rechnung, z. B. DEV-Angebot von Hand)
+        gilt die bisherige Logik mit Laufzeit bis 31.12.:
 
         - issued/active/grace → Mid-Cycle-Payment (z.B. monatliche Teil-Rechnung
           innerhalb eines Jahresvertrags). Key bleibt unverändert, keine Mails.
-        - expired              → Year-Rollover (Renewal-Cron-Rechnung wurde bezahlt).
+        - expired              → Year-Rollover (Folgerechnung wurde bezahlt).
                                  action_renew verlängert valid_to, state wird 'active'.
         - issued, valid_to vorbei → Year-Rollover eines nie aktivierten Keys
                                  (der wird nie 'expired'): valid_to verlängert,
@@ -288,8 +296,8 @@ class SaleOrder(models.Model):
         - revoked/cancelled    → bewusst abgeschaltet, keine Auto-Reaktivierung.
         - kein Key vorhanden   → Initial-Sale, neuen Key erzeugen + Mails versenden.
 
-        Wird ausgelöst durch account.move._invoice_paid_hook wenn payment_state
-        auf 'paid' wechselt — siehe account_move.py.
+        Wird ausgelöst durch account.move._invoice_paid_hook, wenn die
+        Rechnung 'in_payment' oder 'paid' wird — siehe account_move.py.
         """
         self.ensure_one()
         Key = self.env['wb.license.key'].sudo()
@@ -314,6 +322,23 @@ class SaleOrder(models.Model):
                 ('sale_order_id', '=', self.id),
                 ('product_id', '=', key_product.id),
             ], limit=1, order='create_date desc')
+
+            if existing and period_end:
+                if existing.state in ('revoked', 'cancelled'):
+                    _logger.info(
+                        "[wb_subscription] Key %s ist %s — keine Auto-Reaktivierung "
+                        "auf Order %s.", existing.name, existing.state, self.name)
+                    continue
+                if existing.valid_to and existing.valid_to >= period_end:
+                    _logger.info(
+                        "[wb_subscription] Order %s: Key %s gilt schon bis %s "
+                        "(Periode bis %s).", self.name, existing.name,
+                        existing.valid_to, period_end)
+                    continue
+                existing.action_renew(new_valid_to=period_end)
+                # Tut nur etwas bei nie aktiviertem Key mit abgelaufenem Fenster
+                existing._wb_reissue_activation_code()
+                continue
 
             if existing:
                 # Nie aktivierte Keys werden nicht 'expired' (das verbietet
@@ -356,11 +381,11 @@ class SaleOrder(models.Model):
                         f"⚠️ DEV-Zeile auf {self.name} ohne Instanz bezahlt. "
                         "Bitte DEV-Lizenz von Hand zuordnen.")
                     continue
-                instance._issue_dev_license(self)
+                instance._issue_dev_license(self, valid_to=period_end)
                 continue
 
             valid_from = fields.Date.context_today(self)
-            valid_to = self._wb_compute_valid_to()
+            valid_to = period_end or self._wb_compute_valid_to()
             instance_limit = line.product_id.wb_instance_limit or 1
             grace_days = line.product_id.wb_activation_grace_days or 90
 
@@ -407,50 +432,6 @@ class SaleOrder(models.Model):
             )
 
             del activation_code
-
-    def _wb_renew_license_keys_from_invoice(self, invoice):
-        """Extend the license keys of this order for a paid renewal invoice.
-
-        Used for the yearly renewal invoices of
-        ``_cron_generate_renewal_invoices`` (no ``sale_line_ids``, see
-        ``account.move._wb_renewal_orders``). Unlike
-        ``_wb_issue_license_keys`` this does not treat a still running key as
-        mid-cycle: the invoice pays the year of its invoice date, so every key
-        of the invoiced products is extended to 31.12. of that year.
-
-        Idempotent: keys already valid until then stay untouched, so a second
-        payment event changes nothing. revoked/cancelled keys are skipped.
-        Never-activated keys whose activation window expired get a new code.
-        """
-        self.ensure_one()
-        from datetime import date
-        stichtag = invoice.invoice_date or invoice.date or fields.Date.context_today(self)
-        new_valid_to = date(stichtag.year, 12, 31)
-        Key = self.env['wb.license.key'].sudo()
-        products = self.env['product.product']
-        for line in invoice.invoice_line_ids:
-            if not line.product_id.wb_is_license_product or line.sale_line_ids:
-                continue
-            dev_of = line.product_id.product_tmpl_id.wb_dev_of_tmpl_id
-            # DEV-Keys laufen unter dem Produktivprodukt (#91).
-            products |= dev_of.product_variant_id if dev_of else line.product_id
-        keys = Key.search([
-            ('sale_order_id', '=', self.id),
-            ('product_id', 'in', products.ids),
-            ('state', 'in', ('issued', 'active', 'grace', 'expired')),
-        ])
-        for key in keys:
-            if key.valid_to and key.valid_to >= new_valid_to:
-                _logger.info(
-                    "[wb_subscription] Verlaengerung %s: Key %s gilt schon bis %s.",
-                    invoice.name, key.name, key.valid_to)
-                continue
-            key.action_renew(new_valid_to=new_valid_to)
-            if key.state == 'issued':
-                key._wb_reissue_activation_code()
-            _logger.info(
-                "[wb_subscription] Verlaengerung %s: Key %s bis %s verlaengert.",
-                invoice.name, key.name, new_valid_to)
 
     # -------------------------------------------------- Pro-Rata Erst-Rechnung
 
@@ -519,98 +500,6 @@ class SaleOrder(models.Model):
                 sos_to_mark |= so
             for so in sos_to_mark:
                 so.wb_first_period_invoiced = True
-
-    @api.model
-    def _cron_generate_renewal_invoices(self, force=False):
-        """Cron 01.12., 06:00 UTC — generiert Draft-Renewal-Rechnungen.
-
-        Pro sale.order mit is_subscription=True und wb_is_license_sub=True
-        wird ein account.move (Draft) erstellt für die nächste Periode.
-        Tobias gibt die Drafts dann manuell frei (DECISION #30).
-
-        Läuft NUR im Dezember. Der Cron ist auf einen täglichen Takt
-        gestellt, damit der 01.12. sicher getroffen wird; ohne diese Sperre
-        würde er das ganze Jahr über Entwürfe mit Rechnungsdatum 01.01.
-        des laufenden Jahres erzeugen, also rückdatiert in einen bereits
-        abgeschlossenen Zeitraum. Mit force=True lässt sich der Lauf im
-        Notfall von Hand auslösen.
-
-        Idempotent: Es wird pro Auftrag geprüft, nicht pro Kunde und
-        Produkt. Sonst blockieren sich zwei Abos desselben Kunden mit
-        demselben Produkt gegenseitig. Zuordnung über invoice_origin.
-
-        Nutzt Odoo 19 EE Standard: sale.order ist die Subscription
-        (kein separates sale.subscription-Modell mehr).
-        """
-        from datetime import date
-
-        today = fields.Date.today()
-        if today.month != 12 and not force:
-            _logger.info(
-                "[wb_subscription] Renewal-Cron: nicht Dezember (%s), übersprungen.",
-                today.isoformat())
-            return
-        target_year = today.year + 1 if today.month == 12 else today.year
-
-        domain = [('wb_is_license_sub', '=', True), ('state', '=', 'sale')]
-        if 'is_subscription' in self._fields:
-            domain.append(('is_subscription', '=', True))
-        if 'subscription_state' in self._fields:
-            domain.append(('subscription_state', 'in', ['3_progress', '4_paused']))
-
-        orders = self.search(domain)
-        created = 0
-        for order in orders:
-            # Vorrangig über invoice_origin, das ist eindeutig je Auftrag.
-            # Der zweite Zweig fängt Altbestand ab, der noch ohne Herkunft
-            # angelegt wurde; ohne ihn entstünden dafür Doppelrechnungen.
-            existing = self.env['account.move'].sudo().search([
-                ('move_type', '=', 'out_invoice'),
-                ('state', '=', 'draft'),
-                ('partner_id', '=', order.partner_id.id),
-                ('invoice_date', '>=', date(target_year, 1, 1)),
-                ('invoice_date', '<=', date(target_year, 12, 31)),
-                '|',
-                ('invoice_origin', '=', order.name),
-                '&',
-                ('invoice_origin', 'in', [False, '']),
-                ('invoice_line_ids.product_id', 'in', order.order_line.mapped('product_id').ids),
-            ], limit=1)
-            if existing:
-                continue
-            try:
-                move = self.env['account.move'].sudo().create({
-                    'move_type': 'out_invoice',
-                    'partner_id': order.partner_id.id,
-                    'invoice_origin': order.name,
-                    'invoice_date': date(target_year, 1, 1),
-                    'invoice_line_ids': [
-                        (0, 0, {
-                            'product_id': line.product_id.id,
-                            'quantity': line.product_uom_qty,
-                            'name': f"{line.product_id.name} — Renewal {target_year}",
-                            'price_unit': line.price_unit,
-                        })
-                        for line in order.order_line
-                        if line.product_id.wb_is_license_product
-                        and line.product_uom_qty > 0
-                    ],
-                })
-                if move.invoice_line_ids:
-                    created += 1
-            except Exception as e:
-                _logger.exception(
-                    "[wb_subscription] Renewal-Invoice-Generation für %s fehlgeschlagen: %s",
-                    order.name, e)
-
-        _logger.info(
-            "[wb_subscription] Dezember-Renewal-Cron: %d Draft-Rechnungen erzeugt für %d",
-            created, target_year)
-        if created > 0:
-            self.env['wb.telegram.notifier'].send_message(
-                f"📋 Dezember-Renewal: {created} Draft-Rechnungen für {target_year} "
-                f"erzeugt — bitte unter Buchhaltung prüfen und freigeben."
-            )
 
 
 class SaleOrderLine(models.Model):

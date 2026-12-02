@@ -14,6 +14,7 @@ import importlib.util
 from pathlib import Path
 from unittest.mock import patch
 
+from odoo.exceptions import ValidationError
 from odoo.tests import Form, TransactionCase, tagged
 
 MIGRATION = (Path(__file__).resolve().parent.parent
@@ -51,6 +52,20 @@ class TestLicenseInvoicePolicy(TransactionCase):
     def test_explicit_value_is_kept(self):
         self.assertEqual(self._tmpl('IPA2', invoice_policy='delivery').invoice_policy,
                          'delivery')
+
+    def test_write_license_flag_sets_order(self):
+        tmpl = self._tmpl()
+        self.assertEqual(tmpl.invoice_policy, 'delivery')
+        tmpl.write({'wb_is_license_product': True, 'wb_technical_code': 'IPA7'})
+        self.assertEqual(tmpl.invoice_policy, 'order')
+
+    def test_newsletter_and_service_list_must_differ(self):
+        """W5: Service-Liste meldet bei Ablauf ab, Newsletter nicht."""
+        tmpl = self._tmpl('IPA8')
+        self.assertTrue(tmpl.wb_mailing_list_id)
+        with self.assertRaises(ValidationError):
+            tmpl.wb_newsletter_list_id = tmpl.wb_mailing_list_id
+        tmpl.wb_newsletter_list_id = self.env['mailing.list'].create({'name': 'IPA8 NL'})
 
     def test_form_onchange_sets_order(self):
         form = Form(self.env['product.template'])

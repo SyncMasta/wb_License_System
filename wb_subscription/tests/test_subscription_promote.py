@@ -289,6 +289,9 @@ class TestSubscriptionPromote(TransactionCase):
         new_ticket = Ticket.search([('license_id', '=', existing.id),
                                     ('state', '=', 'pending')])
         self.assertEqual(len(new_ticket), 1)
+        self.assertEqual(self.env['wb.license.event'].search_count([
+            ('license_id', '=', existing.id),
+            ('event_type', '=', 'activation_code_reissued')]), 1)
         templates = [c.args[0] for c in send.call_args_list]
         self.assertIn('wb_subscription.mail_template_activation_instructions', templates)
 
@@ -317,6 +320,31 @@ class TestSubscriptionPromote(TransactionCase):
         existing.invalidate_recordset()
         self.assertFalse(existing.notified_activation_30d_at)
         self.assertFalse(existing.notified_activation_7d_at)
+
+    def test_reissue_keeps_old_code_when_encryption_fails(self):
+        """W4: scheitert encrypt_code, bleiben alter Hash und altes Ticket."""
+        old_code = self.gen.generate_activation_code()
+        key = self._make_existing_key(state='issued', valid_to=date(2025, 12, 31))
+        Ticket = self.env['wb.activation.ticket'].sudo()
+        old_ticket = Ticket.create({
+            'license_id': key.id, 'email': 'kunde@example.com',
+            'encrypted_code': self.gen.encrypt_code(old_code)})
+        key.write({
+            'activation_hash': self.gen.hash_activation_code(old_code),
+            'activation_expires_at': fields.Datetime.now() - timedelta(days=1),
+        })
+        old_hash, old_expires = key.activation_hash, key.activation_expires_at
+        Gen = type(self.env['wb.key.generator'])
+        with patch.object(Gen, 'encrypt_code', side_effect=RuntimeError('kein Fernet-Schluessel')), \
+                self.assertRaises(RuntimeError):
+            key._wb_reissue_activation_code()
+        key.invalidate_recordset()
+        old_ticket.invalidate_recordset()
+        self.assertEqual(key.activation_hash, old_hash)
+        self.assertEqual(key.activation_expires_at, old_expires)
+        self.assertEqual(old_ticket.state, 'pending')
+        self.assertTrue(old_ticket.encrypted_code)
+        self.assertEqual(Ticket.search_count([('license_id', '=', key.id)]), 1)
 
     def test_idempotency_issued_within_term_skips(self):
         # Gegenstueck: laufender, nicht aktivierter Key = Mid-Cycle

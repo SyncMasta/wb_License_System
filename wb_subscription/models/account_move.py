@@ -5,9 +5,15 @@ Zwei Aufgaben:
 1. wb_license_ids-Felder auf account.move(.line) für die QWeb-Rechnung,
    damit pro Zeile Key + Domain + Laufzeit angezeigt werden können.
 
-2. **Payment-Hook**: Wenn die Rechnung auf 'paid' wechselt, wird auf den
-   verknüpften sale.order(s) `_wb_issue_license_keys` aufgerufen. So wird
-   die Lizenz erst erzeugt wenn das Geld da ist.
+2. **Payment-Hook**: Wird die Rechnung 'in_payment' oder 'paid', wird auf den
+   verknüpften sale.order(s) `_wb_issue_license_keys` aufgerufen, bei
+   Abo-Rechnungen mit dem Ende der bezahlten Periode (#102). So wird die
+   Lizenz erst erzeugt bzw. verlängert, wenn das Geld da ist.
+
+3. **Rückabwicklung** (#104): Fällt eine Rechnung, die Lizenzen verlängert
+   hat, aus 'in_payment'/'paid' zurück (Zahlung gelöst, Rücklastschrift) oder
+   wird sie gutgeschrieben, wird nichts automatisch zurückgenommen. Es gibt
+   eine Telegram-Meldung und eine Aktivität am Lizenzschlüssel.
 
    Primärer Trigger ist `_invoice_paid_hook`, der vom Odoo-Core garantiert
    aufgerufen wird wenn payment_state auf 'paid' wechselt — unabhängig vom
@@ -27,7 +33,9 @@ from odoo import api, fields, models
 _logger = logging.getLogger(__name__)
 
 
-PAID_STATES = ('paid', 'in_payment', 'partial')
+# Ab hier gilt eine Rechnung als bezahlt (#103). 'partial' bewusst nicht:
+# eine Teilzahlung verlaengert keine Lizenz.
+PAID_STATES = ('paid', 'in_payment')
 
 
 class AccountMoveLine(models.Model):
@@ -69,6 +77,18 @@ class AccountMove(models.Model):
         compute='_compute_wb_license_ids',
         store=False,
     )
+    wb_license_extended = fields.Boolean(
+        string='Hat Lizenzen ausgestellt/verlängert',
+        readonly=True, copy=False,
+        help="Gesetzt, sobald die bezahlte Rechnung Lizenzschlüssel erzeugt "
+             "oder verlängert hat. Grundlage für den Hinweis bei Rückabwicklung.",
+    )
+    wb_reversal_notified = fields.Boolean(
+        string='Rückabwicklung gemeldet',
+        readonly=True, copy=False,
+        help="Idempotenz-Marker: Hinweis zur Rückabwicklung ist verschickt. "
+             "Wird bei erneutem Zahlungseingang zurückgesetzt.",
+    )
 
     @api.depends('invoice_line_ids.wb_license_ids', 'invoice_line_ids.product_id')
     def _compute_wb_license_ids(self):
@@ -82,10 +102,9 @@ class AccountMove(models.Model):
     def _invoice_paid_hook(self):
         """Override: nach Zahlungseingang Lizenz-Issuance auslösen.
 
-        Primärer Trigger. Vom Odoo-Core garantiert aufgerufen wenn
-        payment_state auf 'paid' wechselt — egal über welchen Reconcile-
-        Pfad (manuelle Zahlung, SEPA, Stripe-Webhook). Zuverlässiger als
-        write()-Override auf computed payment_state.
+        Primärer Trigger. Odoo ruft ihn auf, sobald die Rechnung 'in_payment'
+        oder 'paid' wird (``account.move.line._reconcile_post_hook``), egal
+        über welchen Pfad (manuelle Zahlung, SEPA, Stripe-Webhook).
         """
         super()._invoice_paid_hook()
         for move in self.filtered(
@@ -101,67 +120,152 @@ class AccountMove(models.Model):
         _wb_issue_license_keys ist idempotent — Doppel-Trigger schadet nicht.
         """
         moves_just_paid = self.env['account.move']
-        if 'payment_state' in vals and vals['payment_state'] in PAID_STATES:
-            moves_just_paid = self.filtered(
-                lambda m: m.move_type == 'out_invoice'
-                and m.payment_state not in PAID_STATES
-                and m.wb_has_license_lines
-            )
+        moves_unpaid = self.env['account.move']
+        if 'payment_state' in vals:
+            if vals['payment_state'] in PAID_STATES:
+                moves_just_paid = self.filtered(
+                    lambda m: m.move_type == 'out_invoice'
+                    and m.payment_state not in PAID_STATES
+                    and m.wb_has_license_lines
+                )
+            else:
+                moves_unpaid = self.filtered(
+                    lambda m: m.payment_state in PAID_STATES and m.wb_license_extended)
 
         result = super().write(vals)
 
         for move in moves_just_paid:
             self._wb_trigger_license_issuance(move)
+        moves_unpaid._wb_notify_license_reversal('payment')
+        return result
+
+    def _post(self, soft=True):
+        posted = super()._post(soft=soft)
+        posted.filtered(
+            lambda m: m.move_type == 'out_refund' and m._wb_refund_concerns_licenses()
+        )._wb_notify_license_reversal('refund')
+        return posted
+
+    def _wb_refund_concerns_licenses(self):
+        self.ensure_one()
+        if self.reversed_entry_id:
+            return self.reversed_entry_id.wb_license_extended
+        return self.wb_has_license_lines
+
+    def _wb_license_orders_with_period(self):
+        """Map each license order of this invoice to the paid period end.
+
+        Odoo 19 EE writes the invoiced subscription period on the invoice
+        lines (``subscription_id``, ``deferred_start_date``,
+        ``deferred_end_date``, see sale_subscription
+        ``sale.order.line._prepare_invoice_line``). The latest
+        ``deferred_end_date`` of the order's license lines is the end of the
+        paid period. Orders without such a line map to ``None``.
+        """
+        self.ensure_one()
+        result = {}
+        for line in self.invoice_line_ids:
+            if not line.product_id.wb_is_license_product:
+                continue
+            for order in line.sale_line_ids.order_id:
+                ende = line.deferred_end_date if line.subscription_id else None
+                bisher = result.get(order)
+                if ende and (not bisher or ende > bisher):
+                    result[order] = ende
+                else:
+                    result.setdefault(order, None)
         return result
 
     @staticmethod
     def _wb_trigger_license_issuance(move):
-        """Findet alle SOs der Move-Lines und ruft _wb_issue_license_keys.
+        """Ruft _wb_issue_license_keys je Auftrag der Rechnung auf.
 
-        Exceptions werden geloggt aber nicht weitergeworfen — eine
-        Lizenz-Issuance darf den Payment-Hook nicht blockieren.
+        Je Auftrag ein Savepoint: Scheitert einer, bleiben die anderen
+        bestehen und dieser bleibt vollständig ungeändert. Exceptions werden
+        geloggt, aber nicht weitergeworfen — eine Lizenz-Issuance darf den
+        Payment-Hook nicht blockieren.
         """
-        try:
-            orders = move.invoice_line_ids.mapped('sale_line_ids.order_id')
-            for order in orders:
-                order._wb_issue_license_keys()
-            # Verlaengerungsrechnungen aus dem Dezember-Cron haben keine
-            # sale_line_ids, nur invoice_origin (siehe _wb_renewal_orders).
-            for order in move._wb_renewal_orders() - orders:
-                order._wb_renew_license_keys_from_invoice(move)
-        except Exception as e:
-            _logger.exception(
-                "[wb_subscription] License-Issuance auf Rechnung %s "
-                "fehlgeschlagen: %s", move.name, e)
+        if move.move_type != 'out_invoice':
+            return
+        erledigt = False
+        for order, period_end in move._wb_license_orders_with_period().items():
+            try:
+                with move.env.cr.savepoint():
+                    order._wb_issue_license_keys(period_end=period_end)
+                erledigt = True
+            except Exception as e:
+                _logger.exception(
+                    "[wb_subscription] License-Issuance auf Rechnung %s für "
+                    "Auftrag %s fehlgeschlagen: %s", move.name, order.name, e)
+        if erledigt:
+            # sudo: Marker-Felder sind readonly und gehoeren zum System, der
+            # Zahlungs-Hook laeuft oft im Kontext eines Buchhaltungsbenutzers.
+            move.sudo().write({'wb_license_extended': True, 'wb_reversal_notified': False})
 
-    def _wb_renewal_orders(self):
-        """Return the license subscriptions a cron renewal invoice belongs to.
-
-        ``sale.order._cron_generate_renewal_invoices`` creates the yearly
-        renewal draft without ``sale_line_ids`` and links it to its order only
-        via ``invoice_origin`` (the order name). Linking the lines to the order
-        lines (or setting ``subscription_id``) would make Odoo count the
-        renewal as an invoiced subscription period (``qty_invoiced``,
-        ``next_invoice_date`` moved on posting) and interfere with Odoo's own
-        recurring invoicing. So the renewal is resolved here instead.
-
-        Only license lines without ``sale_line_ids`` count, and only license
-        orders of the same company and commercial partner.
-        """
+    def _wb_affected_license_keys(self):
+        """License keys a reversed invoice/refund refers to."""
         self.ensure_one()
-        Order = self.env['sale.order']
-        if self.move_type != 'out_invoice' or not self.invoice_origin:
-            return Order
-        lines = self.invoice_line_ids.filtered(
-            lambda l: l.product_id.wb_is_license_product and not l.sale_line_ids)
-        if not lines:
-            return Order
-        names = [n.strip() for n in self.invoice_origin.split(',') if n.strip()]
-        orders = Order.sudo().search([
-            ('name', 'in', names),
-            ('company_id', '=', self.company_id.id),
-            ('wb_is_license_sub', '=', True),
+        quelle = self.reversed_entry_id or self
+        orders = quelle.invoice_line_ids.filtered(
+            lambda l: l.product_id.wb_is_license_product).sale_line_ids.order_id
+        orders |= orders.filtered('subscription_id').subscription_id
+        # sudo: Schluessel sind fuer Buchhaltungsbenutzer nicht lesbar; es wird
+        # nur gelesen und eine Aktivitaet angelegt.
+        return self.env['wb.license.key'].sudo().search([
+            ('sale_order_id', 'in', orders.ids),
+            ('state', 'not in', ('cancelled',)),
         ])
-        return orders.filtered(
-            lambda o: o.partner_id.commercial_partner_id == self.commercial_partner_id)
 
+    def _wb_notify_license_reversal(self, grund):
+        """Telegram + Aktivität am Schlüssel, keine automatische Rücknahme (#104).
+
+        Idempotent über ``wb_reversal_notified``.
+        """
+        texte = {
+            'payment': _("Zahlung der Rechnung %s ist nicht mehr gebucht "
+                         "(z. B. Rücklastschrift)."),
+            'refund': _("Zur Rechnung wurde die Gutschrift %s gebucht."),
+        }
+        admin = self.env.ref('base.user_admin', raise_if_not_found=False)
+        for move in self:
+            if move.wb_reversal_notified:
+                continue
+            keys = move._wb_affected_license_keys()
+            if not keys:
+                continue
+            text = texte[grund] % move.name
+            for key in keys:
+                key.activity_schedule(
+                    'mail.mail_activity_data_todo',
+                    summary=_("Lizenz prüfen: Rechnung rückabgewickelt"),
+                    note=_("%(text)s Die Lizenz %(key)s wurde vorher verlängert "
+                           "bzw. ausgestellt und bleibt unverändert. Bitte "
+                           "prüfen, ob sie gesperrt oder gekürzt werden soll.",
+                           text=text, key=key.name),
+                    user_id=(admin if admin and admin.active else self.env.user).id,
+                )
+            self.env['wb.telegram.notifier'].send_message(
+                "⚠️ Rückabwicklung: %s Betroffene Lizenzen: %s. Nichts automatisch "
+                "geändert, bitte prüfen." % (text, ', '.join(keys.mapped('name'))))
+            # sudo: Marker-Feld ist readonly (siehe _wb_trigger_license_issuance)
+            move.sudo().write({'wb_reversal_notified': True})
+            _logger.info(
+                "[wb_subscription] Rückabwicklung %s (%s) gemeldet, %d Lizenz(en).",
+                move.name, grund, len(keys))
+
+
+class AccountPartialReconcile(models.Model):
+    _inherit = 'account.partial.reconcile'
+
+    def unlink(self):
+        """Fällt eine Lizenzrechnung dadurch aus 'in_payment'/'paid' zurück
+        (Zahlung gelöst, Rücklastschrift), Hinweis statt Rücknahme (#104)."""
+        invoices = (self.debit_move_id.move_id | self.credit_move_id.move_id).filtered(
+            lambda m: m.move_type == 'out_invoice' and m.wb_license_extended
+            and m.payment_state in PAID_STATES)
+        res = super().unlink()
+        if invoices:
+            invoices.filtered(
+                lambda m: m.payment_state not in PAID_STATES
+            )._wb_notify_license_reversal('payment')
+        return res

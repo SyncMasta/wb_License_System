@@ -6,18 +6,22 @@ Deckt:
 * activate_with_code loggt einen Audit-Event je Consent
 * refund_waiver_confirmed_at wird gesetzt + Event 'refund_waiver_confirmed'
 * Newsletter-Opt-In ohne mass_mailing → Event 'newsletter_optin_failed'
-* Newsletter-Opt-In mit mass_mailing → Contact kommt in die Newsletter-Liste
-  des Produkts (wb_newsletter_list_id), nie in Service- oder Prefix-Listen;
-  Ablauf/Widerruf melden dort nicht ab
-* Newsletter-Opt-In ohne Newsletter-Liste → niemand eingetragen (Log info)
+* Newsletter Double-Opt-In (#100): Haken → nur Anfrage + Bestaetigungsmail;
+  erst die Bestaetigung traegt in wb_newsletter_list_id ein (nie Service- oder
+  Prefix-Liste) und setzt newsletter_optin_at; Ablauf/Widerruf melden dort
+  nicht ab; Token signiert, befristet, je Lizenz
+* ohne Newsletter-Liste → keine Mail, niemand eingetragen (Log info)
+* Route: GET bestaetigt nicht, POST nur mit CSRF, gefaelschter/abgelaufener
+  Token abgelehnt
 """
 import os
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from odoo import fields
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import HttpCase, TransactionCase, tagged
 
 
 @tagged('wb_subscription', 'wb_activate_consents')
@@ -139,31 +143,55 @@ class TestActivationConsents(TransactionCase):
         return self.env['mailing.contact'].search(
             [('email_normalized', '=', email)], limit=1)
 
-    def test_newsletter_optin_adds_contact_to_newsletter_list(self):
-        if 'mailing.list' not in self.env:
-            self.skipTest("mass_mailing nicht installiert")
-        MailingList = self.env['mailing.list']
-        newsletter = MailingList.create({'name': 'Newsletter Test', 'is_public': False})
-        # Zweite Liste mit Produkt-Prefix: darf keine Rolle spielen (kein
-        # Prefix-Rueckfall), Reihenfolge der Listen ist dafuer egal.
-        prefix_list = MailingList.create({'name': '[TEST] Allgemeine Updates',
-                                          'is_public': False})
-        service = self.product_template.wb_mailing_list_id
+    def _newsletter_setup(self):
+        newsletter = self.env['mailing.list'].create({'name': 'Newsletter Test',
+                                                      'is_public': False})
         self.product_template.wb_newsletter_list_id = newsletter
+        return newsletter
+
+    def _request_newsletter(self, email, uuid):
         license, code = self._make_issued_license()
-        license.activate_with_code(
-            code, 'kunde.example.com', 'db-uuid-5',
-            consents=self._consents(newsletter=True, email='news@kunde.de'),
+        result = license.activate_with_code(
+            code, 'kunde.example.com', uuid,
+            consents=self._consents(newsletter=True, email=email),
         )
+        self.assertEqual(result['status'], 'ok', result)
+        license.invalidate_recordset()
+        return license
+
+    def test_newsletter_double_optin(self):
+        newsletter = self._newsletter_setup()
+        # Prefix- und Service-Liste duerfen keine Rolle spielen
+        prefix_list = self.env['mailing.list'].create({'name': '[TEST] Allgemeine Updates'})
+        service = self.product_template.wb_mailing_list_id
+        mails_before = self.env['mail.mail'].search_count([('email_to', '=', 'news@kunde.de')])
+        license = self._request_newsletter('news@kunde.de', 'db-uuid-5')
+
+        # Schritt 1: nur Anfrage + Bestaetigungsmail, noch kein Eintrag
+        self.assertTrue(license.newsletter_optin_requested_at)
+        self.assertFalse(license.newsletter_optin_at)
+        self.assertEqual(license.newsletter_optin_email, 'news@kunde.de')
+        self.assertFalse(self._newsletter_contact('news@kunde.de'))
+        self.assertEqual(self.env['mail.mail'].search_count(
+            [('email_to', '=', 'news@kunde.de')]), mails_before + 1)
+        mail = self.env['mail.mail'].search([('email_to', '=', 'news@kunde.de')],
+                                            order='id desc', limit=1)
+        self.assertIn('/wb/newsletter/bestaetigen/%s/' % license.id, mail.body_html)
+
+        # Schritt 2: Bestaetigung traegt ein und setzt den Nachweis
+        self.assertTrue(license._wb_newsletter_confirm())
         contact = self._newsletter_contact('news@kunde.de')
-        self.assertTrue(contact)
-        self.assertEqual(contact.list_ids, newsletter,
-                         "Nur die Newsletter-Liste, weder Service- noch Prefix-Liste.")
+        self.assertEqual(contact.list_ids, newsletter)
         self.assertNotIn(service.id, contact.list_ids.ids)
         self.assertNotIn(prefix_list.id, contact.list_ids.ids)
-        license.invalidate_recordset()
         self.assertTrue(license.newsletter_optin_at)
-        self.assertEqual(license.newsletter_optin_email, 'news@kunde.de')
+        self.assertGreaterEqual(license.newsletter_optin_at, license.newsletter_optin_requested_at)
+        self.assertEqual(self.env['wb.license.event'].search_count([
+            ('license_id', '=', license.id), ('event_type', '=', 'newsletter_optin')]), 1)
+        # Zweite Bestaetigung: kein zweiter Nachweis
+        first = license.newsletter_optin_at
+        self.assertTrue(license._wb_newsletter_confirm())
+        self.assertEqual(license.newsletter_optin_at, first)
 
         # Ablauf und Widerruf melden vom Newsletter nicht ab.
         license.write({'state': 'expired'})
@@ -173,45 +201,125 @@ class TestActivationConsents(TransactionCase):
         self.assertTrue(sub)
         self.assertFalse(sub.opt_out)
 
+    def test_newsletter_token_valid_expired_forged(self):
+        self._newsletter_setup()
+        license = self._request_newsletter('news4@kunde.de', 'db-uuid-8')
+        url = license._wb_newsletter_confirm_url()
+        _lid, expires, token = url.rsplit('/', 3)[1:]
+        self.assertTrue(license._wb_newsletter_check_token(expires, token))
+        self.assertFalse(license._wb_newsletter_check_token(expires, token[:-1] + 'x'))
+        self.assertFalse(license._wb_newsletter_check_token(int(expires) + 1, token),
+                         "Ablaufzeit ist mitsigniert.")
+        past = int((fields.Datetime.now() - timedelta(minutes=1)).timestamp())
+        self.assertFalse(license._wb_newsletter_check_token(
+            past, license._wb_newsletter_token(past)), "Abgelaufener Token.")
+        other = self._request_newsletter('news5@kunde.de', 'db-uuid-9')
+        self.assertFalse(other._wb_newsletter_check_token(expires, token),
+                         "Token gilt nur fuer seine Lizenz.")
+        self.assertFalse(license._wb_newsletter_check_token('kaputt', token))
+
     def test_newsletter_optin_resubscribes_after_opt_out(self):
-        if 'mailing.list' not in self.env:
-            self.skipTest("mass_mailing nicht installiert")
-        newsletter = self.env['mailing.list'].create({'name': 'Newsletter Test 2'})
-        self.product_template.wb_newsletter_list_id = newsletter
+        newsletter = self._newsletter_setup()
         contact = self.env['mailing.contact'].create({
             'name': 'news3', 'email': 'news3@kunde.de', 'list_ids': [(6, 0, newsletter.ids)]})
         sub = self.env['mailing.subscription'].search([
             ('contact_id', '=', contact.id), ('list_id', '=', newsletter.id)])
         sub.opt_out = True
-        license, code = self._make_issued_license()
-        license.activate_with_code(
-            code, 'kunde.example.com', 'db-uuid-7',
-            consents=self._consents(newsletter=True, email='News3@Kunde.de'),
-        )
+        license = self._request_newsletter('News3@Kunde.de', 'db-uuid-7')
+        self.assertTrue(sub.opt_out, "Vor der Bestaetigung bleibt opt_out.")
+        license._wb_newsletter_confirm()
         self.assertFalse(sub.opt_out)
         self.assertEqual(self.env['mailing.contact'].search_count(
             [('email_normalized', '=', 'news3@kunde.de')]), 1)
 
-    def test_newsletter_optin_without_newsletter_list_adds_nobody(self):
-        if 'mailing.list' not in self.env:
-            self.skipTest("mass_mailing nicht installiert")
+    def test_newsletter_optin_without_newsletter_list_sends_nothing(self):
         self.product_template.wb_newsletter_list_id = False
-        # Eine Prefix-Liste und die Service-Liste existieren: kein Rueckfall.
-        self.env['mailing.list'].create({'name': '[TEST] Allgemeine Updates'})
-        license, code = self._make_issued_license()
-        result = license.activate_with_code(
-            code, 'kunde.example.com', 'db-uuid-6',
-            consents=self._consents(newsletter=True, email='news2@kunde.de'),
-        )
-        self.assertEqual(result['status'], 'ok', result)
+        mails_before = self.env['mail.mail'].search_count([('email_to', '=', 'news2@kunde.de')])
+        license = self._request_newsletter('news2@kunde.de', 'db-uuid-6')
+        self.assertEqual(self.env['mail.mail'].search_count(
+            [('email_to', '=', 'news2@kunde.de')]), mails_before)
+        self.assertFalse(license._wb_newsletter_confirm())
         self.assertFalse(self._newsletter_contact('news2@kunde.de'))
-        license.invalidate_recordset()
-        # Einwilligung trotzdem dokumentiert
-        self.assertTrue(license.newsletter_optin_at)
-        # Hinweis im Log (info), ohne die Adresse
+        self.assertFalse(license.newsletter_optin_at)
+        # Anfrage trotzdem dokumentiert
+        self.assertTrue(license.newsletter_optin_requested_at)
         from odoo.addons.wb_subscription.models import wb_license_key as modul
         with patch.object(modul._logger, 'info') as info:
-            self.assertFalse(license._add_to_product_newsletter('news2@kunde.de'))
+            license._wb_newsletter_send_confirmation()
         meldungen = [c.args[0] % c.args[1:] for c in info.call_args_list]
         self.assertTrue(any('keine Newsletter-Liste' in m for m in meldungen), meldungen)
         self.assertFalse(any('news2@kunde.de' in m for m in meldungen))
+
+
+@tagged('wb_subscription', 'wb_activate_consents', '-at_install', 'post_install')
+class TestNewsletterOptinRoute(HttpCase):
+    """Oeffentliche Bestaetigungsroute: GET zeigt nur, POST mit CSRF bestaetigt."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._fernet_env_backup = os.environ.get('WB_SUBSCRIPTION_FERNET_KEY')
+        os.environ['WB_SUBSCRIPTION_FERNET_KEY'] = Fernet.generate_key().decode('utf-8')
+        gen = cls.env['wb.key.generator']
+        newsletter = cls.env['mailing.list'].create({'name': 'Newsletter Route'})
+        tmpl = cls.env['product.template'].create({
+            'name': 'NLRT Lizenz-Produkt', 'wb_is_license_product': True,
+            'wb_technical_code': 'NLRT', 'wb_newsletter_list_id': newsletter.id})
+        partner = cls.env['res.partner'].create({'name': 'Route-Kunde', 'email': 'r@example.com'})
+        code = gen.generate_activation_code()
+        cls.license = cls.env['wb.license.key'].create({
+            'product_id': tmpl.product_variant_id.id, 'partner_id': partner.id,
+            'state': 'issued', 'valid_from': fields.Date.today(),
+            'valid_to': fields.Date.today() + timedelta(days=365),
+            'activation_hash': gen.hash_activation_code(code),
+            'activation_expires_at': fields.Datetime.now() + timedelta(days=90),
+        })
+        cls.license.activate_with_code(code, 'route.example.com', 'db-route', consents={
+            'eula': True, 'terms': True, 'privacy': True, 'refund_waiver': True,
+            'newsletter': True, 'email': 'route@kunde.de'})
+        cls.path = cls.license._wb_newsletter_confirm_url().split('//', 1)[1].split('/', 1)[1]
+        cls.path = '/' + cls.path
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._fernet_env_backup is None:
+            os.environ.pop('WB_SUBSCRIPTION_FERNET_KEY', None)
+        else:
+            os.environ['WB_SUBSCRIPTION_FERNET_KEY'] = cls._fernet_env_backup
+        super().tearDownClass()
+
+    def _csrf(self, html):
+        m = re.search(r'name="csrf_token" value="([^"]+)"', html)
+        self.assertTrue(m, "Formular mit CSRF-Token erwartet")
+        return m.group(1)
+
+    def test_get_does_not_confirm_post_does(self):
+        resp = self.url_open(self.path)
+        self.assertEqual(resp.status_code, 200)
+        self.license.invalidate_recordset()
+        self.assertFalse(self.license.newsletter_optin_at, "GET bestaetigt nicht.")
+        token = self._csrf(resp.text)
+        resp = self.url_open(self.path, data={'csrf_token': token})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('angemeldet', resp.text)
+        self.license.invalidate_recordset()
+        self.assertTrue(self.license.newsletter_optin_at)
+
+    def test_post_without_csrf_is_rejected(self):
+        resp = self.url_open(self.path, data={'x': '1'})
+        self.assertEqual(resp.status_code, 400)
+        self.license.invalidate_recordset()
+        self.assertFalse(self.license.newsletter_optin_at)
+
+    def test_forged_and_expired_token(self):
+        forged = self.path[:-1] + ('a' if self.path[-1] != 'a' else 'b')
+        resp = self.url_open(forged)
+        self.assertIn('ungültig', resp.text)
+        lid, _exp, _tok = self.path.rsplit('/', 3)[1:]
+        past = int((fields.Datetime.now() - timedelta(minutes=1)).timestamp())
+        expired = '/wb/newsletter/bestaetigen/%s/%s/%s' % (
+            lid, past, self.license._wb_newsletter_token(past))
+        resp = self.url_open(expired)
+        self.assertIn('ungültig', resp.text)
+        self.license.invalidate_recordset()
+        self.assertFalse(self.license.newsletter_optin_at)

@@ -18,6 +18,7 @@ _logger = logging.getLogger(__name__)
 EVENT_TYPES = [
     ('key_generated', 'Key generiert'),
     ('key_generated_manual', 'Key manuell erzeugt (Assistent)'),
+    ('activation_code_reissued', 'Neuer Aktivierungscode (Fenster abgelaufen)'),
     ('activation', 'Erstaktivierung erfolgreich'),
     ('activation_failed', 'Aktivierung fehlgeschlagen'),
     ('ticket_viewed', 'Ticket-Link geöffnet'),
@@ -45,7 +46,8 @@ EVENT_TYPES = [
     ('terms_accepted', 'AGB beim Activate bestätigt'),
     ('privacy_accepted', 'Datenschutzhinweis beim Activate bestätigt'),
     ('refund_waiver_confirmed', 'Verzicht auf Gutschrift bestätigt'),
-    ('newsletter_optin', 'Newsletter-Opt-In beim Activate'),
+    ('newsletter_optin_requested', 'Newsletter angefragt (Bestätigungsmail versendet)'),
+    ('newsletter_optin', 'Newsletter-Anmeldung bestätigt (Double-Opt-In)'),
     ('newsletter_optin_failed', 'Newsletter-Opt-In fehlgeschlagen (Liste fehlt o.ä.)'),
     ('download', 'Modul-Tarball aus Kunden-Portal heruntergeladen'),
     ('auto_bind_armed', 'Auto-Bind armiert (Vertrieb)'),

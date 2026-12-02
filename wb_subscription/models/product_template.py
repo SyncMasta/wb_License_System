@@ -196,7 +196,7 @@ class ProductTemplate(models.Model):
              "aktuellen Kalenderperiode). Beispiel: 'quarterly' + "
              "Vertragsbeginn 15.05. → Erstrechnung 15.05.–30.06. (Rest-Q2), "
              "danach Q3 und Q4 jeweils zum 1. zum vollen Quartalspreis. "
-             "Vertragsende ist universell der 31.12. (`_wb_compute_valid_to`).",
+             "Die Lizenz gilt jeweils bis zum Ende der bezahlten Abo-Periode.",
     )
 
     # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
@@ -233,6 +233,9 @@ class ProductTemplate(models.Model):
         return records
 
     def write(self, vals):
+        if vals.get('wb_is_license_product') and 'invoice_policy' not in vals:
+            # Wie in create: Lizenzprodukte nach Bestellung abrechnen (#101)
+            vals = dict(vals, invoice_policy='order')
         if 'wb_technical_code' in vals:
             # Der Code steckt in jedem ausgestellten Schlüssel (WB-<Code>-…) und in
             # product_code der Lizenzen: nach dem ersten Schlüssel nicht mehr änderbar (#97).
@@ -288,6 +291,15 @@ class ProductTemplate(models.Model):
             _logger.exception(
                 "[wb_subscription] Mailinglisten-Erzeugung fuer %s "
                 "fehlgeschlagen: %s", self.display_name, e)
+
+    @api.constrains('wb_newsletter_list_id', 'wb_mailing_list_id')
+    def _check_wb_newsletter_list(self):
+        for rec in self:
+            if rec.wb_newsletter_list_id and rec.wb_newsletter_list_id == rec.wb_mailing_list_id:
+                raise ValidationError(_(
+                    "Newsletter-Liste und Service-Mail-Liste müssen verschieden "
+                    "sein: Ablauf oder Widerruf der Lizenz meldet von der "
+                    "Service-Liste ab, vom Newsletter nicht."))
 
     @api.constrains('wb_is_license_product', 'wb_technical_code', 'wb_dev_of_tmpl_id')
     def _check_wb_license_fields(self):
