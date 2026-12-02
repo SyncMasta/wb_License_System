@@ -173,6 +173,16 @@ class ProductTemplate(models.Model):
              "Lizenz-Aktivierung subscribed automatisch, expired/revoked/cancelled "
              "unsubscribed (DSGVO-konform per opt_out=True, Audit-Trail bleibt).",
     )
+    wb_newsletter_list_id = fields.Many2one(
+        'mailing.list',
+        string='Newsletter-Liste',
+        ondelete='set null',
+        help="Liste fuer den Newsletter, getrennt von der Service-Liste "
+             "(wb_mailing_list_id). Hierhin traegt der Newsletter-Haken bei der "
+             "Aktivierung die Opt-In-Adresse ein. Ist keine Liste gesetzt, wird "
+             "niemand eingetragen. Ablauf oder Widerruf der Lizenz meldet von "
+             "dieser Liste nicht ab (Einwilligung unabhaengig von der Lizenz).",
+    )
     wb_billing_calendar = fields.Selection(
         [
             ('monthly',   'Monatlich (1.–letzter Tag des Monats)'),

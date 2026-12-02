@@ -6,9 +6,10 @@ Deckt:
 * activate_with_code loggt einen Audit-Event je Consent
 * refund_waiver_confirmed_at wird gesetzt + Event 'refund_waiver_confirmed'
 * Newsletter-Opt-In ohne mass_mailing → Event 'newsletter_optin_failed'
-* Newsletter-Opt-In mit mass_mailing → Contact wird zur Liste des Produkts
-  (wb_mailing_list_id, sonst [PRODUCT_CODE]-Liste) hinzugefügt
-* Newsletter-Opt-In ohne passende Liste → Event 'newsletter_optin_failed'
+* Newsletter-Opt-In mit mass_mailing → Contact kommt in die Newsletter-Liste
+  des Produkts (wb_newsletter_list_id), nie in Service- oder Prefix-Listen;
+  Ablauf/Widerruf melden dort nicht ab
+* Newsletter-Opt-In ohne Newsletter-Liste → niemand eingetragen (Log info)
 """
 import os
 from datetime import timedelta
@@ -133,53 +134,78 @@ class TestActivationConsents(TransactionCase):
         ])
         self.assertTrue(events)
 
-    def test_newsletter_optin_adds_contact_to_product_list(self):
+    def _newsletter_contact(self, email):
+        return self.env['mailing.contact'].search(
+            [('email_normalized', '=', email)], limit=1)
+
+    def test_newsletter_optin_adds_contact_to_newsletter_list(self):
         if 'mailing.list' not in self.env:
             self.skipTest("mass_mailing nicht installiert")
         MailingList = self.env['mailing.list']
-        # Seit dem Auto-Create hat das Produkt seine eigene Liste
-        # '[TEST] TEST Lizenz-Produkt'. Eine zweite Liste mit demselben
-        # Prefix darf den Kontakt nicht auf sich ziehen, auch wenn sie nach
-        # Namen vorne steht ('A' vor 'T').
-        mlist = self.product_template.wb_mailing_list_id
-        self.assertTrue(mlist, "Lizenz-Produkt muss eine Newsletter-Liste haben.")
-        other = MailingList.create({
-            'name': '[TEST] Allgemeine Updates',
-            'is_public': False,
-        })
+        newsletter = MailingList.create({'name': 'Newsletter Test', 'is_public': False})
+        # Zweite Liste mit Produkt-Prefix: darf keine Rolle spielen (kein
+        # Prefix-Rueckfall), Reihenfolge der Listen ist dafuer egal.
+        prefix_list = MailingList.create({'name': '[TEST] Allgemeine Updates',
+                                          'is_public': False})
+        service = self.product_template.wb_mailing_list_id
+        self.product_template.wb_newsletter_list_id = newsletter
         license, code = self._make_issued_license()
         license.activate_with_code(
             code, 'kunde.example.com', 'db-uuid-5',
             consents=self._consents(newsletter=True, email='news@kunde.de'),
         )
-        contact = self.env['mailing.contact'].search(
-            [('email', '=ilike', 'news@kunde.de')], limit=1)
+        contact = self._newsletter_contact('news@kunde.de')
         self.assertTrue(contact)
-        self.assertIn(mlist.id, contact.list_ids.ids)
-        self.assertNotIn(other.id, contact.list_ids.ids)
+        self.assertEqual(contact.list_ids, newsletter,
+                         "Nur die Newsletter-Liste, weder Service- noch Prefix-Liste.")
+        self.assertNotIn(service.id, contact.list_ids.ids)
+        self.assertNotIn(prefix_list.id, contact.list_ids.ids)
         license.invalidate_recordset()
         self.assertTrue(license.newsletter_optin_at)
         self.assertEqual(license.newsletter_optin_email, 'news@kunde.de')
 
-    def test_newsletter_optin_without_matching_list_logs_failure(self):
+        # Ablauf und Widerruf melden vom Newsletter nicht ab.
+        license.write({'state': 'expired'})
+        license.write({'state': 'revoked'})
+        sub = self.env['mailing.subscription'].search([
+            ('contact_id', '=', contact.id), ('list_id', '=', newsletter.id)])
+        self.assertTrue(sub)
+        self.assertFalse(sub.opt_out)
+
+    def test_newsletter_optin_resubscribes_after_opt_out(self):
         if 'mailing.list' not in self.env:
             self.skipTest("mass_mailing nicht installiert")
-        # Bewusst KEINE Liste mit Prefix [TEST] anlegen —
-        # vorhandene Listen aus Demo-Daten dürfen den Test nicht stören.
-        existing = self.env['mailing.list'].search(
-            [('name', '=like', '[TEST]%')])
-        existing.unlink()
+        newsletter = self.env['mailing.list'].create({'name': 'Newsletter Test 2'})
+        self.product_template.wb_newsletter_list_id = newsletter
+        contact = self.env['mailing.contact'].create({
+            'name': 'news3', 'email': 'news3@kunde.de', 'list_ids': [(6, 0, newsletter.ids)]})
+        sub = self.env['mailing.subscription'].search([
+            ('contact_id', '=', contact.id), ('list_id', '=', newsletter.id)])
+        sub.opt_out = True
         license, code = self._make_issued_license()
         license.activate_with_code(
-            code, 'kunde.example.com', 'db-uuid-6',
-            consents=self._consents(newsletter=True, email='news2@kunde.de'),
+            code, 'kunde.example.com', 'db-uuid-7',
+            consents=self._consents(newsletter=True, email='News3@Kunde.de'),
         )
-        events = self.env['wb.license.event'].search([
-            ('license_id', '=', license.id),
-            ('event_type', '=', 'newsletter_optin_failed'),
-        ])
-        self.assertTrue(events)
+        self.assertFalse(sub.opt_out)
+        self.assertEqual(self.env['mailing.contact'].search_count(
+            [('email_normalized', '=', 'news3@kunde.de')]), 1)
+
+    def test_newsletter_optin_without_newsletter_list_adds_nobody(self):
+        if 'mailing.list' not in self.env:
+            self.skipTest("mass_mailing nicht installiert")
+        self.product_template.wb_newsletter_list_id = False
+        # Eine Prefix-Liste und die Service-Liste existieren: kein Rueckfall.
+        self.env['mailing.list'].create({'name': '[TEST] Allgemeine Updates'})
+        license, code = self._make_issued_license()
+        with self.assertLogs('odoo.addons.wb_subscription.models.wb_license_key',
+                             level='INFO') as logs:
+            license.activate_with_code(
+                code, 'kunde.example.com', 'db-uuid-6',
+                consents=self._consents(newsletter=True, email='news2@kunde.de'),
+            )
+        self.assertTrue(any('keine Newsletter-Liste' in line for line in logs.output))
+        self.assertFalse(self._newsletter_contact('news2@kunde.de'))
         license.invalidate_recordset()
-        # newsletter_optin_at trotzdem gesetzt (Consent dokumentiert),
-        # aber kein Contact angelegt
+        # Einwilligung trotzdem dokumentiert
         self.assertTrue(license.newsletter_optin_at)

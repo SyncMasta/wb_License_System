@@ -15,6 +15,7 @@ from datetime import timedelta
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import email_normalize
 
 _logger = logging.getLogger(__name__)
 
@@ -1051,24 +1052,20 @@ class WbLicenseKey(models.Model):
             )
 
     def _add_to_product_newsletter(self, email, ip=None, user_agent=None):
-        """Trägt die Email in die Newsletter-Liste des Produkts ein.
+        """Add the opt-in address to the product's newsletter list.
 
-        Maßgeblich ist die am Produkt verknüpfte Liste (wb_mailing_list_id).
-        Nur ohne verknüpfte Liste gilt die erste Liste, deren Name mit dem
-        Produkt-Code in eckigen Klammern beginnt (z. B. '[BITW] ...').
-
-        Soft-Dependency: Wenn ``mass_mailing`` nicht installiert ist
-        bzw. keine passende Liste existiert, wird ein Warn-Event geloggt
-        und der Activate trotzdem durchgelassen.
+        Only ``wb_newsletter_list_id`` counts. Without it nothing is added
+        (info log); there is deliberately no fallback to the service list
+        (``wb_mailing_list_id``) or to a name prefix search. Expiry or
+        revocation of the license never unsubscribes from this list.
         """
         self.ensure_one()
         Event = self.env['wb.license.event']
-        MailingList = self.env.get('mailing.list')
         MailingContact = self.env.get('mailing.contact')
-        if MailingList is None or MailingContact is None:
+        if MailingContact is None:
             _logger.info(
                 "[wb_subscription] mass_mailing nicht installiert — "
-                "Newsletter-Opt-In für %s übersprungen.", email)
+                "Newsletter-Opt-In für Lizenz %s übersprungen.", self.name)
             Event.log_event(
                 self, 'newsletter_optin_failed',
                 ip_address=ip, user_agent=user_agent,
@@ -1076,45 +1073,41 @@ class WbLicenseKey(models.Model):
             )
             return False
 
-        if not self.product_code:
-            Event.log_event(
-                self, 'newsletter_optin_failed',
-                ip_address=ip, user_agent=user_agent,
-                details={'reason': 'no_product_code', 'email': email},
-            )
+        mlist = self.product_id.wb_newsletter_list_id.sudo().filtered('active')
+        if not mlist:
+            _logger.info(
+                "[wb_subscription] Produkt %s hat keine Newsletter-Liste — "
+                "Opt-In der Lizenz %s nicht eingetragen.",
+                self.product_id.display_name, self.name)
             return False
 
-        prefix = '[%s]' % self.product_code
-        # Die Liste am Produkt zuerst: Sonst entschiede bei mehreren Listen
-        # mit demselben Prefix die Sortierung nach Namen, wohin der Kontakt
-        # kommt, und das waere nicht die Liste der Service-Mails.
-        mlist = self.product_id.wb_mailing_list_id.sudo().filtered('active')
-        if not mlist:
-            mlist = MailingList.sudo().search(
-                [('name', '=like', prefix + '%'), ('active', '=', True)], limit=1)
-        if not mlist:
-            _logger.warning(
-                "[wb_subscription] Keine Mailing-Liste mit Prefix '%s' gefunden — "
-                "Newsletter-Opt-In für %s nicht eingetragen.", prefix, email)
-            Event.log_event(
-                self, 'newsletter_optin_failed',
-                ip_address=ip, user_agent=user_agent,
-                details={'reason': 'list_not_found', 'prefix': prefix,
-                         'email': email},
-            )
+        normalized = email_normalize(email)
+        if not normalized:
+            _logger.info(
+                "[wb_subscription] Newsletter-Opt-In der Lizenz %s: Adresse "
+                "ungültig, nicht eingetragen.", self.name)
             return False
 
+        # Exakter Vergleich ueber email_normalized: '=ilike' behandelte '_'
+        # und '%' in der Adresse als Platzhalter und traefe fremde Kontakte.
         contact = MailingContact.sudo().search(
-            [('email', '=ilike', email)], limit=1)
+            [('email_normalized', '=', normalized)], limit=1)
         if not contact:
-            contact = MailingContact.sudo().create({
-                'email': email,
-                'name': email.split('@', 1)[0],
+            return MailingContact.sudo().create({
+                'email': email.strip(),
+                'name': normalized.split('@', 1)[0],
                 'list_ids': [(6, 0, [mlist.id])],
             })
-        else:
-            if mlist.id not in contact.list_ids.ids:
-                contact.sudo().write({'list_ids': [(4, mlist.id)]})
+        Subscription = self.env['mailing.subscription'].sudo()
+        subscription = Subscription.search([
+            ('contact_id', '=', contact.id),
+            ('list_id', '=', mlist.id),
+        ], limit=1)
+        if not subscription:
+            Subscription.create({'contact_id': contact.id, 'list_id': mlist.id})
+        elif subscription.opt_out:
+            # Neue, ausdrueckliche Einwilligung bei der Aktivierung
+            subscription.opt_out = False
         return contact
 
     def _compute_certificate_ids(self):
