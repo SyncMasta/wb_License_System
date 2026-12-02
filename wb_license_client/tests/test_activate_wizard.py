@@ -55,6 +55,11 @@ class TestActivateWizard(TransactionCase):
             'product_code': 'TEST',
             'key': 'WB-TEST-abcdef12AB',
             'activation_code': 'ABCDE-FGHJK-LMNPQ-RSTUV-WXY23',
+            # Pflicht-Bestätigungen (EULA, AGB, Datenschutz, Verzicht auf Gutschrift)
+            'confirm_eula': True,
+            'confirm_terms': True,
+            'confirm_privacy': True,
+            'confirm_no_refund': True,
         })
         with patch.object(
             self.env.registry['wb.license.client'], 'activate_license',
@@ -65,8 +70,16 @@ class TestActivateWizard(TransactionCase):
             })
         ) as mock_activate:
             result = wizard.action_activate()
-            mock_activate.assert_called_once_with('TEST', 'WB-TEST-abcdef12AB',
-                                                   'ABCDE-FGHJK-LMNPQ-RSTUV-WXY23')
+            mock_activate.assert_called_once_with(
+                'TEST', 'WB-TEST-abcdef12AB', 'ABCDE-FGHJK-LMNPQ-RSTUV-WXY23',
+                consents={
+                    'confirm_eula': True,
+                    'confirm_terms': True,
+                    'confirm_privacy': True,
+                    'confirm_no_refund': True,
+                    'subscribe_newsletter': False,
+                    'contact_email': wizard.contact_email,
+                })
             self.assertEqual(result.get('tag'), 'display_notification')
 
     def test_activate_propagates_user_error(self):

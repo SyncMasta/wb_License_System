@@ -201,11 +201,11 @@ class WbLicenseInfo(models.Model):
         index=True,
     )
 
-    _sql_constraints = [
-        ('product_company_unique',
-         'UNIQUE(product_code, company_id)',
-         'Pro Produkt-Code und Company darf es nur einen Cache-Eintrag geben.'),
-    ]
+    # Odoo 19 ignoriert _sql_constraints (nur Warnung im Log); deshalb als models.Constraint
+    _product_company_unique = models.Constraint(
+        'UNIQUE(product_code, company_id)',
+        'Pro Produkt-Code und Company darf es nur einen Cache-Eintrag geben.',
+    )
 
     @api.depends('key')
     def _compute_key_masked(self):
