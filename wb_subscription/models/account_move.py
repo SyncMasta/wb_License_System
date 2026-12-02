@@ -113,30 +113,31 @@ class AccountMove(models.Model):
             self._wb_trigger_license_issuance(move)
 
     def write(self, vals):
-        """Safety-Net für Code-Pfade die payment_state direkt setzen.
+        """Zahlungsstand-Wechsel, die nicht über den Abgleich laufen.
 
-        Greift in Tests und manchen Custom-Modulen, die nicht den normalen
-        Reconcile-Pfad nutzen. _invoice_paid_hook ist der primäre Trigger.
-        _wb_issue_license_keys ist idempotent — Doppel-Trigger schadet nicht.
+        - ``payment_state`` direkt gesetzt (Tests, Custom-Module)
+        - ``matched_payment_ids`` verknüpft: Zahlung ohne Buchungssatz macht
+          die Rechnung 'in_payment' ohne Abgleich, Odoo ruft dann
+          ``_invoice_paid_hook`` nicht auf (#103)
+
+        Wird die Rechnung bezahlt, Ausgabe/Verlängerung (idempotent); fällt
+        sie zurück, Hinweis statt Rücknahme (#104).
         """
-        moves_just_paid = self.env['account.move']
-        moves_unpaid = self.env['account.move']
-        if 'payment_state' in vals:
-            if vals['payment_state'] in PAID_STATES:
-                moves_just_paid = self.filtered(
-                    lambda m: m.move_type == 'out_invoice'
-                    and m.payment_state not in PAID_STATES
-                    and m.wb_has_license_lines
-                )
-            else:
-                moves_unpaid = self.filtered(
-                    lambda m: m.payment_state in PAID_STATES and m.wb_license_extended)
+        kandidaten = self.env['account.move']
+        vorher = {}
+        if 'payment_state' in vals or 'matched_payment_ids' in vals:
+            kandidaten = self.filtered(
+                lambda m: m.move_type == 'out_invoice' and m.wb_has_license_lines)
+            vorher = {m.id: m.payment_state for m in kandidaten}
 
         result = super().write(vals)
 
-        for move in moves_just_paid:
-            self._wb_trigger_license_issuance(move)
-        moves_unpaid._wb_notify_license_reversal('payment')
+        for move in kandidaten:
+            alt, neu = vorher[move.id], move.payment_state
+            if neu in PAID_STATES and alt not in PAID_STATES:
+                self._wb_trigger_license_issuance(move)
+            elif alt in PAID_STATES and neu not in PAID_STATES and move.wb_license_extended:
+                move._wb_notify_license_reversal('payment')
         return result
 
     def _post(self, soft=True):
