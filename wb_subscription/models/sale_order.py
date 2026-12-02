@@ -271,9 +271,10 @@ class SaleOrder(models.Model):
         - issued/active/grace → Mid-Cycle-Payment (z.B. monatliche Teil-Rechnung
           innerhalb eines Jahresvertrags). Key bleibt unverändert, keine Mails.
         - expired              → Year-Rollover (Renewal-Cron-Rechnung wurde bezahlt).
-                                 action_renew verlängert valid_to. Bei nicht-aktivierter
-                                 Lizenz bleibt state='expired' (egal — Kunde hat eh nie
-                                 aktiviert), bei aktivierter wird state='active'.
+                                 action_renew verlängert valid_to, state wird 'active'.
+        - issued, valid_to vorbei → Year-Rollover eines nie aktivierten Keys
+                                 (der wird nie 'expired'): valid_to verlängert,
+                                 state bleibt 'issued'.
         - revoked/cancelled    → bewusst abgeschaltet, keine Auto-Reaktivierung.
         - kein Key vorhanden   → Initial-Sale, neuen Key erzeugen + Mails versenden.
 
@@ -305,13 +306,19 @@ class SaleOrder(models.Model):
             ], limit=1, order='create_date desc')
 
             if existing:
-                if existing.state in ('issued', 'active', 'grace'):
+                # Nie aktivierte Keys werden nicht 'expired' (das verbietet
+                # _check_state_activation), sie bleiben 'issued'. Ist ihre
+                # Laufzeit vorbei, ist eine neue Zahlung der Year-Rollover.
+                issued_abgelaufen = (
+                    existing.state == 'issued' and existing.valid_to
+                    and existing.valid_to < fields.Date.context_today(self))
+                if existing.state in ('issued', 'active', 'grace') and not issued_abgelaufen:
                     _logger.info(
                         "[wb_subscription] Mid-cycle Payment auf Order %s — "
                         "Key %s (state=%s) bleibt unverändert.",
                         self.name, existing.name, existing.state)
                     continue
-                if existing.state == 'expired':
+                if existing.state == 'expired' or issued_abgelaufen:
                     new_valid_to = self._wb_compute_valid_to()
                     _logger.info(
                         "[wb_subscription] Year-Rollover auf Order %s — "

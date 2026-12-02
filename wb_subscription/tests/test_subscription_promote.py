@@ -7,7 +7,7 @@ Deckt ab:
 - Idempotenz in _wb_issue_license_keys:
   * mid-cycle Payment auf active/issued Key → skip
   * Year-Rollover auf expired Key (aktiviert) → action_renew
-  * Year-Rollover auf expired Key (nicht aktiviert) → action_renew (state bleibt expired)
+  * Year-Rollover auf nie aktiviertem Key (bleibt 'issued') → action_renew (state bleibt issued)
   * revoked/cancelled Key → skip (kein Auto-Reactivate)
 """
 
@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from odoo import fields
-from odoo.exceptions import RedirectWarning
+from odoo.exceptions import RedirectWarning, ValidationError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -41,6 +41,11 @@ class TestSubscriptionPromote(TransactionCase):
             'wb_billing_calendar': 'monthly',
             'list_price': 100.0,
             'type': 'service',
+            # Odoo 19 verlangt fuer ein Abo mit Plan ein wiederkehrendes
+            # Produkt. Abrechnung nach Bestellung ausdruecklich, weil die
+            # Datenbank einen anderen Standard haben kann.
+            'recurring_invoice': True,
+            'invoice_policy': 'order',
         })
         cls.product = cls.product_template.product_variant_id
 
@@ -175,7 +180,7 @@ class TestSubscriptionPromote(TransactionCase):
                           sale_order_id=None):
         code = self.gen.generate_activation_code()
         Key = self.env['wb.license.key'].sudo()
-        key = Key.create({
+        vals = {
             'product_id': self.product.id,
             'partner_id': self.partner.id,
             'sale_order_id': sale_order_id,
@@ -184,15 +189,17 @@ class TestSubscriptionPromote(TransactionCase):
             'valid_to': valid_to or date(2026, 12, 31),
             'activation_hash': self.gen.hash_activation_code(code),
             'activation_expires_at': fields.Datetime.now() + timedelta(days=90),
-        })
+        }
+        # Aktivierungsdaten gleich beim Anlegen: _check_state_activation
+        # verbietet active/grace/expired ohne activated_at.
         if activated_at:
-            key.write({
+            vals.update({
                 'activated_at': activated_at,
                 'activation_hash': False,
                 'bound_domain': 'kunde.example.com',
                 'bound_db_uuid': 'db-uuid-1234',
             })
-        return key
+        return Key.create(vals)
 
     def test_idempotency_active_key_skips(self):
         order = self._make_order()
@@ -225,20 +232,39 @@ class TestSubscriptionPromote(TransactionCase):
         self.assertEqual(existing.state, 'active')
         self.assertTrue(existing.last_renewal_date)
 
-    def test_idempotency_year_rollover_unactivated_renews_but_stays_expired(self):
+    def test_idempotency_year_rollover_unactivated_renews_but_stays_issued(self):
+        # Ein nie aktivierter Key kann nicht 'expired' sein
+        # (_check_state_activation); nach Ablauf bleibt er 'issued'.
+        with self.assertRaises(ValidationError):
+            self._make_existing_key(state='expired', activated_at=False)
         order = self._make_order()
         old_valid_to = date(2025, 12, 31)
         existing = self._make_existing_key(
-            state='expired',
+            state='issued',
             valid_to=old_valid_to,
             activated_at=False,  # nie aktiviert
             sale_order_id=order.id,
         )
         order._wb_issue_license_keys()
         existing.invalidate_recordset()
-        # action_renew schreibt valid_to (egal), state bleibt expired
+        # Year-Rollover: valid_to verlaengert, state bleibt issued
         self.assertGreater(existing.valid_to, old_valid_to)
-        self.assertEqual(existing.state, 'expired')
+        self.assertEqual(existing.state, 'issued')
+        self.assertTrue(existing.last_renewal_date)
+
+    def test_idempotency_issued_within_term_skips(self):
+        # Gegenstueck: laufender, nicht aktivierter Key = Mid-Cycle
+        order = self._make_order()
+        existing = self._make_existing_key(
+            state='issued',
+            valid_to=fields.Date.today() + timedelta(days=30),
+            sale_order_id=order.id,
+        )
+        before_valid_to = existing.valid_to
+        order._wb_issue_license_keys()
+        existing.invalidate_recordset()
+        self.assertEqual(existing.valid_to, before_valid_to)
+        self.assertFalse(existing.last_renewal_date)
 
     def test_idempotency_revoked_key_no_reactivate(self):
         order = self._make_order()
