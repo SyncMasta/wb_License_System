@@ -973,6 +973,8 @@ class WbLicenseClient(models.AbstractModel):
         if not cron:
             return
         try:
+            # sudo: ir.cron ist nur für die Systemverwaltung schreibbar; aufgerufen wird nur aus
+            # Installations-Hook und Migration, geschrieben wird allein nextcall dieses einen Crons
             cron.sudo().nextcall = fields.Datetime.now() + timedelta(
                 hours=1 + random.uniform(0, PING_STREUUNG_STUNDEN))
         except UserError:
