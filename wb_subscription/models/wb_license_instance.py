@@ -245,11 +245,12 @@ class WbLicenseInstance(models.Model):
             'view_mode': 'form',
         }
 
-    def _issue_dev_license(self, order):
+    def _issue_dev_license(self, order, valid_to=None, valid_from=None):
         """Erzeugt die DEV-Lizenz nach Zahlungseingang der DEV-Order.
 
-        Laufzeit wie jede Lizenz bis 31.12. (#4, #88), Verlaengerung ueber
-        die Order (Renewal-Cron).
+        Laufzeit bis zum Ende der bezahlten Abo-Periode (``valid_to``, #102),
+        ohne Periode bis 31.12. (#4, #88). Verlaengert wird ueber jede weitere
+        bezahlte Abo-Rechnung.
         """
         self.ensure_one()
         parent = self.license_id
@@ -262,8 +263,9 @@ class WbLicenseInstance(models.Model):
             'state': 'active',
             'bound_domain': self.domain,
             'bound_db_uuid': self.db_uuid,
-            'valid_from': fields.Date.context_today(self),
-            'valid_to': order._wb_compute_valid_to(),
+            # hoechstens der Periodenbeginn: Erstzahlung nach Periodenende (W1)
+            'valid_from': min(filter(None, [fields.Date.context_today(self), valid_from])),
+            'valid_to': valid_to or order._wb_compute_valid_to(),
             'activated_at': fields.Datetime.now(),
             'activation_hash_method': 'dev',
         }])

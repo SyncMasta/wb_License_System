@@ -9,3 +9,4 @@ from . import test_trial
 from . import test_i18n
 from . import test_de
 from . import test_security
+from . import test_clock_anomaly

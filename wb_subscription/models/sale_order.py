@@ -23,10 +23,8 @@ Fernet-encrypted Code im Ticket (siehe DECISION #48).
 import logging
 from datetime import date, timedelta
 
-from dateutil.relativedelta import relativedelta
-
 from odoo import _, api, fields, models
-from odoo.exceptions import RedirectWarning
+from odoo.exceptions import RedirectWarning, UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -55,14 +53,6 @@ class SaleOrder(models.Model):
         help="Gesetzt am Upsell DEV -> Produktiv. Nach Zahlungseingang wird "
              "diese DEV-Lizenz in eine Produktivlizenz umgewandelt (DECISIONS.md #92).",
     )
-    wb_first_period_invoiced = fields.Boolean(
-        string='Erste Periode bereits anteilig abgerechnet',
-        default=False, copy=False, readonly=True,
-        help="Idempotenz-Marker fuer den Pro-Rata-Override. Sobald die "
-             "erste Rechnung dieser Subscription erzeugt und anteilig "
-             "berechnet wurde, wird der Flag gesetzt — Folge-Rechnungen "
-             "laufen unangetastet durch.",
-    )
 
     @api.depends('order_line.product_id.wb_is_license_product')
     def _compute_wb_is_license_sub(self):
@@ -77,9 +67,11 @@ class SaleOrder(models.Model):
             order.wb_license_count = len(order.wb_license_key_ids)
 
     def _wb_compute_valid_to(self):
-        """Anteilige Erstlaufzeit bis 31.12. (DECISION #4).
+        """Rueckfall ohne Abo-Periode: Laufzeit bis 31.12. (alte DECISION #4).
 
-        Wenn schon im Dezember bestellt → bis 31.12. nächstes Jahr.
+        Nur noch fuer Aufrufe ohne bezahlte Abo-Rechnung (z. B. DEV-Angebot
+        von Hand); mit Abo gilt das Periodenende (#102). Wenn schon im
+        Dezember bestellt → bis 31.12. nächstes Jahr.
         """
         today = fields.Date.context_today(self)
         eoy = date(today.year, 12, 31)
@@ -87,85 +79,94 @@ class SaleOrder(models.Model):
             eoy = date(today.year + 1, 12, 31)
         return eoy
 
-    @staticmethod
-    def _wb_first_period_end(start_date, billing_calendar):
-        """Letzter Tag der aktuellen Kalenderperiode für Pro-Rata-Logik.
-
-        Beispiele (start_date=15.05.):
-        - monthly   → 31.05.
-        - quarterly → 30.06. (Rest-Q2: Apr-Jun)
-        - biannual  → 30.06. (Rest-H1: Jan-Jun)
-        - yearly    → 31.12.
-
-        Quartale = Kalenderquartale (Q1 Jan-Mär, Q2 Apr-Jun, Q3 Jul-Sep, Q4 Okt-Dez),
-        Halbjahre = Kalenderhalbjahre (H1 Jan-Jun, H2 Jul-Dez), kein Rolling.
-        """
-        if billing_calendar == 'monthly':
-            return start_date + relativedelta(day=1, months=1, days=-1)
-        if billing_calendar == 'quarterly':
-            q_end_month = ((start_date.month - 1) // 3 + 1) * 3
-            return date(start_date.year, q_end_month, 1) + relativedelta(months=1, days=-1)
-        if billing_calendar == 'biannual':
-            h_end_month = 6 if start_date.month <= 6 else 12
-            return date(start_date.year, h_end_month, 1) + relativedelta(months=1, days=-1)
-        if billing_calendar == 'yearly':
-            return date(start_date.year, 12, 31)
-        raise ValueError(f"Unknown billing_calendar: {billing_calendar!r}")
-
-    @staticmethod
-    def _wb_full_period_days(start_date, billing_calendar):
-        """Tage in der vollen Kalenderperiode, in der start_date liegt.
-
-        Beispiele:
-        - monthly + 15.05.   → 31 (Mai hat 31 Tage)
-        - quarterly + 15.05. → 91 (Q2 = Apr+Mai+Jun)
-        - biannual + 15.05.  → 181 (H1 2026 = Jan-Jun)
-        - yearly + 15.05.    → 365 (oder 366 in Schaltjahren)
-        """
-        if billing_calendar == 'monthly':
-            month_start = date(start_date.year, start_date.month, 1)
-            month_end = month_start + relativedelta(months=1, days=-1)
-            return (month_end - month_start).days + 1
-        if billing_calendar == 'quarterly':
-            q_idx = (start_date.month - 1) // 3
-            q_start = date(start_date.year, q_idx * 3 + 1, 1)
-            q_end = q_start + relativedelta(months=3, days=-1)
-            return (q_end - q_start).days + 1
-        if billing_calendar == 'biannual':
-            h_start_month = 1 if start_date.month <= 6 else 7
-            h_start = date(start_date.year, h_start_month, 1)
-            h_end = h_start + relativedelta(months=6, days=-1)
-            return (h_end - h_start).days + 1
-        if billing_calendar == 'yearly':
-            y_start = date(start_date.year, 1, 1)
-            y_end = date(start_date.year, 12, 31)
-            return (y_end - y_start).days + 1
-        raise ValueError(f"Unknown billing_calendar: {billing_calendar!r}")
-
-    @classmethod
-    def _wb_pro_rata_factor(cls, start_date, billing_calendar):
-        """Anteils-Faktor (0..1) fuer die Erstrechnung.
-
-        = Tage(start_date..first_period_end) / Tage(volle_Periode)
-
-        Bei start_date am 1. der Periode: factor = 1.0 (kein Pro-Rata).
-        Bei start_date in der Mitte: 0..1.
-        """
-        first_end = cls._wb_first_period_end(start_date, billing_calendar)
-        days_in_first = (first_end - start_date).days + 1
-        full_days = cls._wb_full_period_days(start_date, billing_calendar)
-        if full_days == 0:
-            return 1.0
-        return days_in_first / full_days
-
     def action_confirm(self):
         """Override: bei Lizenz-Orders Subscription-Setup automatisch durchführen."""
         # Plan vor dem Bestaetigen setzen: Odoo 19 lehnt eine Order mit
         # wiederkehrendem Produkt ohne Plan schon in super() ab.
         self._wb_set_default_plan()
+        self._wb_check_license_order()
         res = super().action_confirm()
         self._wb_promote_to_subscription()
+        self._wb_adopt_renewed_keys()
         return res
+
+    def _wb_check_license_order(self):
+        """Lizenzauftraege nur mit ausgerichtetem Plan und wiederkehrenden
+        Lizenzprodukten bestaetigen (#106). Gilt auch fuer am Auftrag gewaehlte
+        Plaene und Verlaengerungen/Planwechsel; Upsells erben den Plan."""
+        for order in self.filtered('wb_is_license_sub'):
+            if 'plan_id' not in order._fields or order._wb_is_upsell():
+                continue
+            lizenz = order.order_line.product_id.filtered('wb_is_license_product')
+            nicht_wiederkehrend = lizenz.filtered(lambda p: not p.recurring_invoice)
+            if nicht_wiederkehrend:
+                raise UserError(_(
+                    "Lizenzprodukte werden als Abo verkauft und müssen "
+                    "wiederkehrend sein: %s", ', '.join(nicht_wiederkehrend.mapped('display_name'))))
+            plan = order.plan_id
+            if plan and (not plan.billing_first_day or plan.billing_period_unit == 'week'):
+                raise UserError(_(
+                    "Der Plan '%(plan)s' am Auftrag %(order)s braucht die Option „Align "
+                    "to Period Start“ und eine Periode in Monaten oder Jahren (#106).",
+                    plan=plan.display_name, order=order.name))
+
+    def _wb_predecessor_orders(self):
+        """Vorgaenger-Abos einer Verlaengerung (Kette ueber subscription_id)."""
+        self.ensure_one()
+        kette = self.browse()
+        vorgaenger = self.subscription_id
+        while vorgaenger and vorgaenger not in kette and vorgaenger != self:
+            kette |= vorgaenger
+            vorgaenger = vorgaenger.subscription_id
+        return kette
+
+    def _wb_current_renewal(self):
+        """Laufender Nachfolger einer Odoo-Verlaengerung (#107).
+
+        Ist der Auftrag '5_renewed', fuehrt der Verlaengerungsauftrag
+        (subscription_id = dieser) das Abo weiter; dem wird gefolgt, auch ueber
+        mehrere Verlaengerungen (A → B → C). Sonst der Auftrag selbst.
+        """
+        self.ensure_one()
+        if 'subscription_state' not in self._fields:
+            return self
+        order, gesehen = self, self.browse()
+        while order.subscription_state == '5_renewed' and order not in gesehen:
+            gesehen |= order
+            nachfolger = self.search([
+                ('subscription_id', '=', order.id),
+                ('subscription_state', 'in', ('3_progress', '4_paused', '5_renewed', '6_churn')),
+            ], limit=1)
+            if not nachfolger:
+                break
+            order = nachfolger
+        return order
+
+    def _wb_renewal_chain(self):
+        """Alle Auftraege derselben Verlaengerungskette (Vorgaenger und Nachfolger)."""
+        self.ensure_one()
+        if 'subscription_state' not in self._fields:
+            return self
+        aktuell = self._wb_current_renewal()
+        return aktuell | aktuell._wb_predecessor_orders()
+
+    def _wb_adopt_renewed_keys(self):
+        """Odoo-Verlaengerung/Planwechsel (#107): Der neue Auftrag fuehrt das Abo
+        weiter, der alte ist '5_renewed'. Die Schluessel ziehen um
+        (sale_order_id), es entstehen keine neuen Schluessel oder Codes."""
+        if 'subscription_state' not in self._fields:
+            return
+        for order in self.filtered(lambda o: o.wb_is_license_sub and o.subscription_id
+                                   and not o._wb_is_upsell()
+                                   and o.subscription_state in ('3_progress', '4_paused')):
+            kette = order._wb_predecessor_orders()
+            # sudo: Schluessel gehoeren zum System, der Verkauf bestaetigt nur
+            keys = self.env['wb.license.key'].sudo().search([('sale_order_id', 'in', kette.ids)])
+            if keys:
+                keys.write({'sale_order_id': order.id})
+                _logger.info(
+                    "[wb_subscription] Verlaengerung %s: %d Schluessel von %s uebernommen.",
+                    order.name, len(keys), ', '.join(kette.mapped('name')))
 
     def _wb_set_default_plan(self):
         if 'plan_id' not in self._fields:
@@ -173,10 +174,34 @@ class SaleOrder(models.Model):
         for order in self.filtered(lambda o: o.wb_is_license_sub and not o.plan_id):
             if order._wb_is_upsell():
                 continue
-            plan = order.order_line.product_id.filtered(
-                'wb_is_license_product').wb_default_subscription_plan_id[:1]
-            if plan:
-                order.plan_id = plan.id
+            license_products = order.order_line.product_id.filtered('wb_is_license_product')
+            plan = license_products.wb_default_subscription_plan_id[:1]
+            if not plan:
+                # Hier und nicht erst nach super(): Bei wiederkehrendem
+                # Produkt ohne Plan bricht Odoo 19 schon in super() mit einer
+                # allgemeinen Meldung ab, der Hinweis aufs Produkt kaeme nie an.
+                order._wb_raise_missing_plan(license_products[:1])
+            order.plan_id = plan.id
+
+    @api.model
+    def _wb_raise_missing_plan(self, missing):
+        """Raise a RedirectWarning pointing to the license product without default plan."""
+        raise RedirectWarning(
+            _("Lizenz-Produkt '%s' hat keinen Default-Subscription-Plan "
+              "konfiguriert. Ohne Plan kann keine Subscription erstellt "
+              "werden.\n\n"
+              "Bitte am Produkt unter Tab 'WB Lizenz' einen Plan setzen, "
+              "dann hier nochmal auf 'Bestätigen' klicken.")
+            % missing.display_name,
+            {
+                'type': 'ir.actions.act_window',
+                'res_model': 'product.template',
+                'res_id': missing.product_tmpl_id.id,
+                'views': [(False, 'form')],
+                'target': 'current',
+            },
+            _("Produkt öffnen"),
+        )
 
     def _wb_promote_to_subscription(self):
         """Setzt is_subscription + plan_id + Eckdaten bei Lizenz-Orders.
@@ -191,8 +216,11 @@ class SaleOrder(models.Model):
         - is_subscription = True
         - plan_id = Default vom Produkt
         - start_date = today (falls leer)
-        - end_date = _wb_compute_valid_to() (= 31.12. dieses/nächsten Jahres)
-        - next_invoice_date = 1. der nächsten Kalenderperiode
+        - kein end_date: das Abo laeuft offen, jede bezahlte Abo-Rechnung
+          verlaengert die Schluessel bis zum Ende ihrer Periode (#102)
+        - next_invoice_date setzt Odoo; die Erstrechnung rechnet Odoo über die
+          Planoption „Align to Period Start“ (billing_first_day) anteilig bis
+          zum Periodenende (#106)
         """
         for order in self.filtered('wb_is_license_sub'):
             if order._wb_is_upsell():
@@ -213,48 +241,19 @@ class SaleOrder(models.Model):
                 plans = license_lines.product_id.wb_default_subscription_plan_id
                 plan = plans[:1]
                 if not plan:
-                    missing = license_lines[0].product_id
-                    raise RedirectWarning(
-                        _("Lizenz-Produkt '%s' hat keinen Default-Subscription-Plan "
-                          "konfiguriert. Ohne Plan kann keine Subscription erstellt "
-                          "werden.\n\n"
-                          "Bitte am Produkt unter Tab 'WB Lizenz' einen Plan setzen, "
-                          "dann hier nochmal auf 'Bestätigen' klicken.")
-                        % missing.display_name,
-                        {
-                            'type': 'ir.actions.act_window',
-                            'res_model': 'product.template',
-                            'res_id': missing.product_tmpl_id.id,
-                            'views': [(False, 'form')],
-                            'target': 'current',
-                        },
-                        _("Produkt öffnen"),
-                    )
+                    order._wb_raise_missing_plan(license_lines[0].product_id)
                 order.plan_id = plan.id
             # is_subscription
             if not order.is_subscription:
                 order.is_subscription = True
             # Eckdaten
-            today = fields.Date.context_today(order)
-            start = (
-                order.start_date if 'start_date' in order._fields and order.start_date
-                else today
-            )
             if 'start_date' in order._fields and not order.start_date:
-                order.start_date = start
-            if 'end_date' in order._fields and not order.end_date:
-                order.end_date = order._wb_compute_valid_to()
-            # next_invoice_date = 1. der nächsten Kalenderperiode
-            if 'next_invoice_date' in order._fields and not order.next_invoice_date:
-                billing_cal = license_lines[0].product_id.wb_billing_calendar or 'monthly'
-                first_period_end = self._wb_first_period_end(start, billing_cal)
-                order.next_invoice_date = first_period_end + timedelta(days=1)
+                order.start_date = fields.Date.context_today(order)
             _logger.info(
                 "[wb_subscription] Subscription-Promote für %s: plan=%s, "
-                "end_date=%s, next_invoice_date=%s",
+                "next_invoice_date=%s",
                 order.name,
                 order.plan_id.display_name if order.plan_id else '-',
-                order.end_date if 'end_date' in order._fields else '-',
                 order.next_invoice_date if 'next_invoice_date' in order._fields else '-',
             )
 
@@ -263,22 +262,38 @@ class SaleOrder(models.Model):
         return ('subscription_state' in self._fields
                 and self.subscription_state == '7_upsell')
 
-    def _wb_issue_license_keys(self):
+    def _wb_issue_license_keys(self, period_end=None, period_start=None):
         """Erzeugt oder verlängert für jede Lizenz-Zeile einen wb.license.key.
 
-        Idempotent über state-basiertes Lookup pro (sale_order, product):
+        ``period_end``: Ende der bezahlten Abo-Periode (aus den Rechnungszeilen,
+        ``deferred_end_date``, siehe account_move.py). Mit Periode (#102):
+
+        - kein Key            → neuer Key bis period_end
+        - valid_to >= period_end → nichts zu tun (idempotent)
+        - sonst (issued/active/grace/expired) → action_renew bis period_end;
+          nie aktivierter Key mit abgelaufenem Fenster bekommt einen neuen Code
+        - revoked/cancelled   → keine Auto-Reaktivierung
+
+        Ohne Periode (Aufruf ohne Abo-Rechnung, z. B. DEV-Angebot von Hand)
+        gilt die bisherige Logik mit Laufzeit bis 31.12.:
 
         - issued/active/grace → Mid-Cycle-Payment (z.B. monatliche Teil-Rechnung
           innerhalb eines Jahresvertrags). Key bleibt unverändert, keine Mails.
-        - expired              → Year-Rollover (Renewal-Cron-Rechnung wurde bezahlt).
-                                 action_renew verlängert valid_to. Bei nicht-aktivierter
-                                 Lizenz bleibt state='expired' (egal — Kunde hat eh nie
-                                 aktiviert), bei aktivierter wird state='active'.
+        - expired              → Year-Rollover (Folgerechnung wurde bezahlt).
+                                 action_renew verlängert valid_to, state wird 'active'.
+        - issued, valid_to vorbei → Year-Rollover eines nie aktivierten Keys
+                                 (der wird nie 'expired'): valid_to verlängert,
+                                 state bleibt 'issued'; ist das Aktivierungsfenster
+                                 abgelaufen, gibt es einen neuen Code samt Ticket
+                                 und Aktivierungs-Mail.
         - revoked/cancelled    → bewusst abgeschaltet, keine Auto-Reaktivierung.
         - kein Key vorhanden   → Initial-Sale, neuen Key erzeugen + Mails versenden.
 
-        Wird ausgelöst durch account.move._invoice_paid_hook wenn payment_state
-        auf 'paid' wechselt — siehe account_move.py.
+        Wird ausgelöst durch account.move._invoice_paid_hook, wenn die
+        Rechnung 'in_payment' oder 'paid' wird — siehe account_move.py.
+
+        :return: True, wenn ein Schlüssel ausgestellt, verlängert oder
+            umgewandelt wurde (Grundlage für wb_license_extended, #104).
         """
         self.ensure_one()
         Key = self.env['wb.license.key'].sudo()
@@ -290,7 +305,22 @@ class SaleOrder(models.Model):
             # Zeilen. Einzige Ausnahme: das Upgrade DEV -> Produktiv.
             if self.wb_upgrade_license_id:
                 self.wb_upgrade_license_id._convert_to_production(self)
-            return
+                return True
+            return False
+
+        # Rechnung eines verlaengerten Auftrags ('5_renewed') bezahlt: Die
+        # Schluessel haengen am Nachfolger (#107), dort weitermachen. Keine
+        # neuen Schluessel fuer die alte Periode.
+        aktuell = self._wb_current_renewal()
+        if aktuell != self:
+            _logger.info(
+                "[wb_subscription] Zahlung fuer %s (verlaengert) → weiter bei %s.",
+                self.name, aktuell.name)
+            return aktuell._wb_issue_license_keys(
+                period_end=period_end, period_start=period_start)
+        kette = self._wb_renewal_chain()
+
+        geaendert = False
 
         for line in self.order_line:
             if not line.product_id.wb_is_license_product or line.product_uom_qty <= 0:
@@ -299,19 +329,47 @@ class SaleOrder(models.Model):
             # DEV-Keys laufen unter dem Produktivprodukt (#91).
             key_product = dev_of.product_variant_id if dev_of else line.product_id
 
+            # Ueber die ganze Verlaengerungskette: Schluessel, die (noch) an
+            # einem Vorgaenger haengen, zaehlen mit und ziehen hierher um.
             existing = Key.search([
-                ('sale_order_id', '=', self.id),
+                ('sale_order_id', 'in', kette.ids),
                 ('product_id', '=', key_product.id),
             ], limit=1, order='create_date desc')
+            if existing and existing.sale_order_id != self:
+                existing.sale_order_id = self.id
+
+            if existing and period_end:
+                if existing.state in ('revoked', 'cancelled'):
+                    _logger.info(
+                        "[wb_subscription] Key %s ist %s — keine Auto-Reaktivierung "
+                        "auf Order %s.", existing.name, existing.state, self.name)
+                    continue
+                if existing.valid_to and existing.valid_to >= period_end:
+                    _logger.info(
+                        "[wb_subscription] Order %s: Key %s gilt schon bis %s "
+                        "(Periode bis %s).", self.name, existing.name,
+                        existing.valid_to, period_end)
+                    continue
+                existing.action_renew(new_valid_to=period_end)
+                # Tut nur etwas bei nie aktiviertem Key mit abgelaufenem Fenster
+                existing._wb_reissue_activation_code()
+                geaendert = True
+                continue
 
             if existing:
-                if existing.state in ('issued', 'active', 'grace'):
+                # Nie aktivierte Keys werden nicht 'expired' (das verbietet
+                # _check_state_activation), sie bleiben 'issued'. Ist ihre
+                # Laufzeit vorbei, ist eine neue Zahlung der Year-Rollover.
+                issued_abgelaufen = (
+                    existing.state == 'issued' and existing.valid_to
+                    and existing.valid_to < fields.Date.context_today(self))
+                if existing.state in ('issued', 'active', 'grace') and not issued_abgelaufen:
                     _logger.info(
                         "[wb_subscription] Mid-cycle Payment auf Order %s — "
                         "Key %s (state=%s) bleibt unverändert.",
                         self.name, existing.name, existing.state)
                     continue
-                if existing.state == 'expired':
+                if existing.state == 'expired' or issued_abgelaufen:
                     new_valid_to = self._wb_compute_valid_to()
                     _logger.info(
                         "[wb_subscription] Year-Rollover auf Order %s — "
@@ -319,6 +377,10 @@ class SaleOrder(models.Model):
                         self.name, existing.name, bool(existing.activated_at),
                         new_valid_to)
                     existing.action_renew(new_valid_to=new_valid_to)
+                    if issued_abgelaufen:
+                        # Fenster fuer den alten Code meist laengst zu
+                        existing._wb_reissue_activation_code()
+                    geaendert = True
                     continue
                 # revoked / cancelled → bewusst abgeschaltet
                 _logger.info(
@@ -336,11 +398,14 @@ class SaleOrder(models.Model):
                         f"⚠️ DEV-Zeile auf {self.name} ohne Instanz bezahlt. "
                         "Bitte DEV-Lizenz von Hand zuordnen.")
                     continue
-                instance._issue_dev_license(self)
+                instance._issue_dev_license(self, valid_to=period_end, valid_from=period_start)
+                geaendert = True
                 continue
 
-            valid_from = fields.Date.context_today(self)
-            valid_to = self._wb_compute_valid_to()
+            # Erstzahlung nach Periodenende (W1): valid_from darf nicht nach
+            # valid_to liegen, deshalb hoechstens der Periodenbeginn.
+            valid_from = min(filter(None, [fields.Date.context_today(self), period_start]))
+            valid_to = period_end or self._wb_compute_valid_to()
             instance_limit = line.product_id.wb_instance_limit or 1
             grace_days = line.product_id.wb_activation_grace_days or 90
 
@@ -385,168 +450,10 @@ class SaleOrder(models.Model):
                 product=line.product_id.name,
                 key=key.name,
             )
+            geaendert = True
 
             del activation_code
-
-    # -------------------------------------------------- Pro-Rata Erst-Rechnung
-
-    def _create_invoices(self, grouped=False, final=False, date=None):
-        """Override: bei Lizenz-Subscriptions wird die ERSTE Rechnung
-        anteilig zum Ende der aktuellen Kalenderperiode berechnet.
-
-        Idempotenz: wb_first_period_invoiced verhindert Re-Apply bei
-        wiederholter Methoden-Call. Folge-Rechnungen laufen unangetastet
-        durch — Standard-Odoo-Subscription-Mechanik handhabt die.
-        """
-        invoices = super()._create_invoices(
-            grouped=grouped, final=final, date=date,
-        )
-        if invoices:
-            self._wb_apply_pro_rata_to_invoices(invoices)
-        return invoices
-
-    def _wb_apply_pro_rata_to_invoices(self, invoices):
-        """Pro betroffener Rechnung: prufe ob erste Rechnung der Subscription
-        und passe Lizenz-Lines anteilig an.
-
-        Robust gegen:
-        - Rechnung enthaelt Lines aus mehreren SOs
-        - SO hat schon eine erste Rechnung (idempotent)
-        - SO ist nicht is_subscription oder hat keine Lizenz-Produkte
-        """
-        for invoice in invoices:
-            if invoice.move_type != 'out_invoice':
-                continue
-            sos_to_mark = self.env['sale.order']
-            for line in invoice.invoice_line_ids:
-                if not line.product_id.wb_is_license_product:
-                    continue
-                so = line.sale_line_ids.order_id[:1]
-                if not so:
-                    continue
-                if not so.wb_is_license_sub:
-                    continue
-                if so._wb_is_upsell():
-                    # Odoos Upsell rechnet selbst anteilig (Rabatt je Zeile).
-                    continue
-                if so.wb_first_period_invoiced:
-                    continue
-                billing_cal = (line.product_id.wb_billing_calendar
-                               or 'monthly')
-                start = (so.start_date
-                         or invoice.invoice_date
-                         or fields.Date.context_today(so))
-                factor = self._wb_pro_rata_factor(start, billing_cal)
-                if factor >= 1.0:
-                    # start_date am 1. der Periode → kein Pro-Rata
-                    sos_to_mark |= so
-                    continue
-                first_end = self._wb_first_period_end(start, billing_cal)
-                days_first = (first_end - start).days + 1
-                days_full = self._wb_full_period_days(start, billing_cal)
-                line.price_unit = line.price_unit * factor
-                suffix = _(" (anteilig %(d)d/%(f)d Tage: %(s)s–%(e)s)") % {
-                    'd': days_first,
-                    'f': days_full,
-                    's': start.strftime('%d.%m.%Y'),
-                    'e': first_end.strftime('%d.%m.%Y'),
-                }
-                line.name = (line.name or line.product_id.name) + suffix
-                sos_to_mark |= so
-            for so in sos_to_mark:
-                so.wb_first_period_invoiced = True
-
-    @api.model
-    def _cron_generate_renewal_invoices(self, force=False):
-        """Cron 01.12., 06:00 UTC — generiert Draft-Renewal-Rechnungen.
-
-        Pro sale.order mit is_subscription=True und wb_is_license_sub=True
-        wird ein account.move (Draft) erstellt für die nächste Periode.
-        Tobias gibt die Drafts dann manuell frei (DECISION #30).
-
-        Läuft NUR im Dezember. Der Cron ist auf einen täglichen Takt
-        gestellt, damit der 01.12. sicher getroffen wird; ohne diese Sperre
-        würde er das ganze Jahr über Entwürfe mit Rechnungsdatum 01.01.
-        des laufenden Jahres erzeugen, also rückdatiert in einen bereits
-        abgeschlossenen Zeitraum. Mit force=True lässt sich der Lauf im
-        Notfall von Hand auslösen.
-
-        Idempotent: Es wird pro Auftrag geprüft, nicht pro Kunde und
-        Produkt. Sonst blockieren sich zwei Abos desselben Kunden mit
-        demselben Produkt gegenseitig. Zuordnung über invoice_origin.
-
-        Nutzt Odoo 19 EE Standard: sale.order ist die Subscription
-        (kein separates sale.subscription-Modell mehr).
-        """
-        from datetime import date
-
-        today = fields.Date.today()
-        if today.month != 12 and not force:
-            _logger.info(
-                "[wb_subscription] Renewal-Cron: nicht Dezember (%s), übersprungen.",
-                today.isoformat())
-            return
-        target_year = today.year + 1 if today.month == 12 else today.year
-
-        domain = [('wb_is_license_sub', '=', True), ('state', '=', 'sale')]
-        if 'is_subscription' in self._fields:
-            domain.append(('is_subscription', '=', True))
-        if 'subscription_state' in self._fields:
-            domain.append(('subscription_state', 'in', ['3_progress', '4_paused']))
-
-        orders = self.search(domain)
-        created = 0
-        for order in orders:
-            # Vorrangig über invoice_origin, das ist eindeutig je Auftrag.
-            # Der zweite Zweig fängt Altbestand ab, der noch ohne Herkunft
-            # angelegt wurde; ohne ihn entstünden dafür Doppelrechnungen.
-            existing = self.env['account.move'].sudo().search([
-                ('move_type', '=', 'out_invoice'),
-                ('state', '=', 'draft'),
-                ('partner_id', '=', order.partner_id.id),
-                ('invoice_date', '>=', date(target_year, 1, 1)),
-                ('invoice_date', '<=', date(target_year, 12, 31)),
-                '|',
-                ('invoice_origin', '=', order.name),
-                '&',
-                ('invoice_origin', 'in', [False, '']),
-                ('invoice_line_ids.product_id', 'in', order.order_line.mapped('product_id').ids),
-            ], limit=1)
-            if existing:
-                continue
-            try:
-                move = self.env['account.move'].sudo().create({
-                    'move_type': 'out_invoice',
-                    'partner_id': order.partner_id.id,
-                    'invoice_origin': order.name,
-                    'invoice_date': date(target_year, 1, 1),
-                    'invoice_line_ids': [
-                        (0, 0, {
-                            'product_id': line.product_id.id,
-                            'quantity': line.product_uom_qty,
-                            'name': f"{line.product_id.name} — Renewal {target_year}",
-                            'price_unit': line.price_unit,
-                        })
-                        for line in order.order_line
-                        if line.product_id.wb_is_license_product
-                        and line.product_uom_qty > 0
-                    ],
-                })
-                if move.invoice_line_ids:
-                    created += 1
-            except Exception as e:
-                _logger.exception(
-                    "[wb_subscription] Renewal-Invoice-Generation für %s fehlgeschlagen: %s",
-                    order.name, e)
-
-        _logger.info(
-            "[wb_subscription] Dezember-Renewal-Cron: %d Draft-Rechnungen erzeugt für %d",
-            created, target_year)
-        if created > 0:
-            self.env['wb.telegram.notifier'].send_message(
-                f"📋 Dezember-Renewal: {created} Draft-Rechnungen für {target_year} "
-                f"erzeugt — bitte unter Buchhaltung prüfen und freigeben."
-            )
+        return geaendert
 
 
 class SaleOrderLine(models.Model):

@@ -269,12 +269,17 @@ class TestRateLimitCronResilience(TransactionCase):
         Rate = self.env['wb.rate.limit.entry']
         # Simuliere Exception im cr.execute — der Wrapping sorgt dafuer
         # dass der Cron ohne Re-Raise zurueckkehrt.
+        # assertLogs prueft, dass der Fehler geloggt wird, und haelt die
+        # erwartete ERROR-Zeile aus dem Testlog heraus.
         with patch.object(self.env.cr, 'execute',
-                          side_effect=Exception('simulated DB error')):
+                          side_effect=Exception('simulated DB error')), \
+                self.assertLogs('odoo.addons.wb_subscription.models.wb_rate_limit_entry',
+                                level='ERROR') as logs:
             try:
                 Rate._cron_cleanup_expired()
             except Exception as exc:
                 self.fail('Cron darf nicht raisen, hat aber: %s' % exc)
+        self.assertIn('simulated DB error', logs.output[0])
 
 
 # -------------------------------------------------- L-H4 PII-Field-Groups

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <template id="newsletter_optin_confirm" name="Newsletter bestätigen">
+        <t t-call="wb_subscription.portal_layout_minimal">
+            <h1>Newsletter bestätigen</h1>
+            <p>
+                Sie haben bei der Aktivierung von <strong t-out="product"/> den
+                Newsletter angefordert. Bitte bestätigen Sie die Anmeldung.
+            </p>
+            <form t-att-action="action" method="POST">
+                <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()"/>
+                <button type="submit">Anmeldung bestätigen</button>
+            </form>
+            <p class="wb_portal_meta">
+                Wenn Sie nichts angefordert haben, ignorieren Sie diese Seite.
+                Ohne Bestätigung tragen wir Sie nicht ein.
+            </p>
+        </t>
+    </template>
+
+    <template id="newsletter_optin_result" name="Newsletter-Bestätigung: Ergebnis">
+        <t t-call="wb_subscription.portal_layout_minimal">
+            <t t-if="status == 'done'">
+                <h1>Danke, Sie sind angemeldet</h1>
+                <p>Sie erhalten künftig den Newsletter zu <strong t-out="product"/>.
+                   Abmelden können Sie sich über den Link in jeder Ausgabe.</p>
+            </t>
+            <t t-elif="status == 'rate_limited'">
+                <h1>Zu viele Anfragen</h1>
+                <p>Bitte versuchen Sie es in einer Stunde erneut.</p>
+            </t>
+            <t t-elif="status == 'failed'">
+                <h1>Anmeldung nicht möglich</h1>
+                <p>Für dieses Produkt gibt es derzeit keinen Newsletter.</p>
+            </t>
+            <t t-else="">
+                <h1>Link ungültig oder abgelaufen</h1>
+                <p>Der Bestätigungslink ist nicht gültig oder älter als 7 Tage.</p>
+            </t>
+        </t>
+    </template>
+
+</odoo>

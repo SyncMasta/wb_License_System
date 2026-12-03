@@ -602,7 +602,8 @@ In Odoo: **WB Lizenzen → Lizenz-Produkte → Erstellen**
 ### 8. Cron-Status prüfen
 
 In Odoo: **Settings → Technical → Scheduled Actions** —
-es sollten 9 WB-Crons aktiv sein:
+es sollten diese WB-Crons aktiv sein (der Dezember-Renewal-Cron ist seit
+19.0.2.16.0 entfallen, Abrechnung über Odoo-Abos, DECISIONS #102):
 
 - WB Subscription: License State Update
 - WB Subscription: Activation Reminders
@@ -611,7 +612,6 @@ es sollten 9 WB-Crons aktiv sein:
 - WB Subscription: Ticket Cleanup
 - WB Subscription: Rate-Limit Cleanup
 - WB Subscription: Daily Telegram-Summary
-- WB Subscription: Dezember-Renewal-Invoices
 - WB License Client: Daily Ping
 
 ### 9. Dashboard öffnen

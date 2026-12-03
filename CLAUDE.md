@@ -174,6 +174,13 @@ self.message_post(
    scripts/deploy-s02.sh --branch <branch> --modules wb_subscription --tests wb_hmac
    scripts/deploy-s02.sh --dry-run          # zeigt nur, was passieren würde
    ```
+   Tests ohne Ausfallzeit gegen die Testkopie `Main_test` (zweiter Prozess auf
+   127.0.0.1:8169, eigener Worktree, neutralisiert; `--neu` zieht die Kopie frisch):
+   ```bash
+   scripts/test-s02.sh --branch <branch> --tests /wb_subscription
+   ```
+   `deploy-s02.sh --tests` läuft dagegen auf `Main` mit `--no-http`: HttpCase-Tests
+   scheitern dort an `'PreforkServer' object has no attribute 'httpd'`.
 5. **Log prüfen** (das Skript zeigt den relevanten Ausschnitt schon selbst):
    ```bash
    ssh s02 'tail -f /var/log/odoo/odoo19.log | grep -E "(wb_<modul>|ERROR)"'

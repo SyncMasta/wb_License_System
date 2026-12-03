@@ -6,7 +6,9 @@ DECISIONS.md #91-93.
 
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
+from freezegun import freeze_time
 from odoo import fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import HttpCase, TransactionCase, tagged
@@ -23,6 +25,9 @@ class _DevSetup(_InstanceSetup):
     def _setup_dev(cls):
         cls._setup_license()
         cls.prod_tmpl = cls.license.product_id.product_tmpl_id
+        # invoice_policy bewusst nicht gesetzt: Lizenzprodukte bekommen
+        # 'order' als Standard, auch wenn die Datenbank 'delivery' vorgibt
+        # (s02). Sonst liesse Odoo die DEV-Zeile im Upsell weg.
         cls.prod_tmpl.write({'list_price': 100.0, 'type': 'service'})
         cls.dev_tmpl = cls.env['product.template'].create({
             'name': 'INST DEV-Lizenz',
@@ -37,6 +42,7 @@ class _DevSetup(_InstanceSetup):
                 'name': 'Monthly INST',
                 'billing_period_value': 1,
                 'billing_period_unit': 'month',
+                'billing_first_day': True,  # Pflicht fuer Lizenzplaene (#106)
             })
             for tmpl in (cls.prod_tmpl, cls.dev_tmpl):
                 tmpl.write({
@@ -155,7 +161,9 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
         })
         if 'subscription_state' not in upsell._fields:
             self.skipTest("sale_subscription nicht installiert")
-        upsell.subscription_state = '7_upsell'
+        # Odoo 19 prueft beim Upsell die Waehrung gegen das Abo: ohne
+        # subscription_id ist das ein Fehler.
+        upsell.write({'subscription_id': order.id, 'subscription_state': '7_upsell'})
         before = self.env['wb.license.key'].search_count([])
         upsell._wb_issue_license_keys()
         self.assertEqual(self.env['wb.license.key'].search_count([]), before)
@@ -204,6 +212,79 @@ class TestDevLicenseSales(_DevSetup, TransactionCase):
 
         with self.assertRaises(UserError):
             dev.action_upgrade_to_production()
+
+    def test_upgrade_refuses_postpaid_dev_line(self):
+        """Odoo uebernimmt nachtraeglich abgerechnete Zeilen nicht in den
+        Upsell. Ohne die DEV-Zeile (-1) zahlte der Kunde den vollen
+        Produktivpreis: das Upgrade muss dann abbrechen."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        self.dev_tmpl.invoice_policy = 'delivery'
+        _inst, order, dev = self._paid_dev_license()
+        order.action_confirm()
+        today = fields.Date.today()
+        order.write({'start_date': today - timedelta(days=10),
+                     'next_invoice_date': today + timedelta(days=20)})
+        with patch.object(type(order), '_create_renew_upsell_order') as anlegen, \
+                self.assertRaises(UserError) as cm:
+            dev.action_upgrade_to_production()
+        # K1: geprueft wird vor dem Anlegen des Upsells
+        anlegen.assert_not_called()
+        self.assertIn('nach Bestellung', str(cm.exception))
+        self.assertFalse(dev.converted_to_license_id)
+
+    def test_upsell_invoice_payment_converts(self):
+        """W3: Upsell-Rechnung DEV -> Produktiv ueber das Zahlungsregister
+        bezahlt → Umwandlung (ohne direkten Aufruf von _wb_issue_license_keys)."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        with freeze_time('2026-12-02'):
+            _inst, order, dev = self._paid_dev_license()
+            order.action_confirm()
+            # Echte erste Abo-Rechnung buchen: Odoo setzt danach
+            # next_invoice_date (01.01.), erst dann ist ein Upsell moeglich.
+            order._create_invoices().action_post()
+        with freeze_time('2026-12-10'):
+            upsell = self.env['sale.order'].browse(
+                dev.action_upgrade_to_production()['res_id'])
+            upsell.action_confirm()
+            move = upsell._create_invoices()
+            move.action_post()
+            self.env['account.payment.register'].with_context(
+                active_model='account.move', active_ids=move.ids).create({})._create_payments()
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        prod = dev.converted_to_license_id
+        self.assertTrue(prod)
+        self.assertEqual(dev.state, 'cancelled')
+        self.assertEqual(prod.sale_order_id, order)
+        self.assertTrue(move.wb_license_extended)
+
+    def test_paid_dev_subscription_invoice_sets_period(self):
+        """DEV-Zeile auf der Abo-Rechnung: Key unter dem Produktivprodukt bis
+        zum Periodenende (#91, #102), zweite Periode verlaengert denselben Key."""
+        if not self.has_subscription:
+            self.skipTest("sale_subscription nicht installiert")
+        inst = self._staging_instance()
+        order = self.env['sale.order'].browse(inst.action_create_dev_quotation()['res_id'])
+        order.action_confirm()
+        move = order._create_invoices()
+        line = move.invoice_line_ids.filtered(
+            lambda l: l.product_id == self.dev_tmpl.product_variant_id)
+        self.assertTrue(line.deferred_end_date)
+        move.write({'payment_state': 'paid'})
+        dev = inst.dev_license_id
+        self.assertTrue(dev)
+        self.assertEqual(dev.product_id, self.license.product_id)
+        self.assertEqual(dev.valid_to, line.deferred_end_date)
+
+        move.action_post()
+        move2 = order._create_invoices()
+        ende2 = move2.invoice_line_ids.filtered(
+            lambda l: l.product_id == self.dev_tmpl.product_variant_id).deferred_end_date
+        move2.write({'payment_state': 'paid'})
+        self.assertEqual(dev.valid_to, ende2)
+        self.assertEqual(self.env['wb.license.key'].search_count(
+            [('parent_license_id', '=', self.license.id)]), 1)
 
     def test_migration_releases_and_next_copy_claims(self):
         _inst, _order, dev = self._paid_dev_license()

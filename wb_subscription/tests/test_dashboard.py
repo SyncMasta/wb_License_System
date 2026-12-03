@@ -37,7 +37,11 @@ class TestDashboard(TransactionCase):
         vals.update(overrides)
         return self.env['wb.license.key'].create(vals)
 
+    # Die Tests laufen auch gegen Kopien mit echten Lizenzen: gezaehlt wird
+    # deshalb der Zuwachs gegenueber dem Stand vor dem Anlegen.
+
     def test_kpi_data_counts_states_correctly(self):
+        before = self.env['wb.dashboard']._kpi_data()
         self._create_license('active')
         self._create_license('active')
         self._create_license('trial')
@@ -45,21 +49,23 @@ class TestDashboard(TransactionCase):
         self._create_license('issued')
 
         kpis = self.env['wb.dashboard']._kpi_data()
-        self.assertEqual(kpis['active'], 2)
-        self.assertEqual(kpis['trial'], 1)
-        self.assertEqual(kpis['grace'], 1)
-        self.assertEqual(kpis['issued_pending'], 1)
+        self.assertEqual(kpis['active'] - before['active'], 2)
+        self.assertEqual(kpis['trial'] - before['trial'], 1)
+        self.assertEqual(kpis['grace'] - before['grace'], 1)
+        self.assertEqual(kpis['issued_pending'] - before['issued_pending'], 1)
 
     def test_mrr_arr_calculation(self):
+        before = self.env['wb.dashboard']._kpi_data()
         self._create_license('active')
         self._create_license('active')
 
         kpis = self.env['wb.dashboard']._kpi_data()
         expected_mrr = (199.0 / 12.0) * 2
-        self.assertAlmostEqual(kpis['mrr'], expected_mrr, places=2)
-        self.assertAlmostEqual(kpis['arr'], expected_mrr * 12, places=2)
+        self.assertAlmostEqual(kpis['mrr'] - before['mrr'], expected_mrr, places=2)
+        self.assertAlmostEqual(kpis['arr'] - before['arr'], expected_mrr * 12, places=2)
 
     def test_expiring_30d_filter(self):
+        before = self.env['wb.dashboard']._kpi_data()
         self._create_license(
             'active', valid_to=fields.Date.today() + timedelta(days=20))
         self._create_license(
@@ -68,9 +74,11 @@ class TestDashboard(TransactionCase):
             'expired', valid_to=fields.Date.today() + timedelta(days=10))
 
         kpis = self.env['wb.dashboard']._kpi_data()
-        self.assertEqual(kpis['expiring_30d'], 1, "Nur active+grace zählen, nicht expired.")
+        self.assertEqual(kpis['expiring_30d'] - before['expiring_30d'], 1,
+                         "Nur active+grace zählen, nicht expired.")
 
     def test_pending_tickets_only_pending_or_awaiting(self):
+        before = self.env['wb.dashboard']._kpi_data()
         license = self._create_license('issued')
         Ticket = self.env['wb.activation.ticket']
         gen = self.env['wb.key.generator']
@@ -93,7 +101,7 @@ class TestDashboard(TransactionCase):
         })
 
         kpis = self.env['wb.dashboard']._kpi_data()
-        self.assertEqual(kpis['pending_tickets'], 2)
+        self.assertEqual(kpis['pending_tickets'] - before['pending_tickets'], 2)
 
     def test_pending_migrations_count(self):
         license = self._create_license('active')

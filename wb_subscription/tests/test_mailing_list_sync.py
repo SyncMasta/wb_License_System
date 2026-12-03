@@ -62,14 +62,19 @@ class TestMailingListSync(TransactionCase):
     def _make_license(self, product, partner=None, state='issued'):
         partner = partner or self.partner
         code = self.gen.generate_activation_code()
-        return self.env['wb.license.key'].create({
+        vals = {
             'product_id': product.product_variant_id.id,
             'partner_id': partner.id,
             'state': state,
             'valid_from': fields.Date.today(),
             'valid_to': fields.Date.today().replace(month=12, day=31),
             'activation_hash': self.gen.hash_activation_code(code),
-        })
+        }
+        # _check_state_activation: aktive, Grace- und abgelaufene Lizenzen
+        # muessen aktiviert worden sein
+        if state in ('active', 'grace', 'expired'):
+            vals['activated_at'] = fields.Datetime.now()
+        return self.env['wb.license.key'].create(vals)
 
     def _get_subscription(self, mailing_list, email):
         Contact = self.env['mailing.contact'].sudo()

@@ -673,9 +673,9 @@ Alle in `data/mail_template_data.xml`. Liste + Zweck:
 | `mail_template_activation_reminder_7d` | 7 Tage nach Issue | - |
 | `mail_template_activation_reminder_30d` | 30 Tage nach Issue | - |
 | `mail_template_activation_otp` | 6-stelliger OTP | - |
-| `mail_template_renewal_reminder_60d` | 60 Tage vor Ablauf | - |
-| `mail_template_renewal_reminder_30d` | 30 Tage vor Ablauf | - |
-| `mail_template_renewal_invoice_sent` | Dezember-Rechnung | Rechnung-PDF |
+| `mail_template_renewal_reminder_60d` | 60 Tage vor Ablauf (nicht bei laufendem Abo) | - |
+| `mail_template_renewal_reminder_30d` | 30 Tage vor Ablauf (nicht bei laufendem Abo) | - |
+| `mail_template_newsletter_confirm` | Newsletter-Haken bei Aktivierung (Double-Opt-In) | - (nur Bestätigungslink) |
 | `mail_template_grace_started` | Letzte Mahnstufe erreicht | - |
 | `mail_template_grace_last_day` | 1 Tag vor Expired | - |
 | `mail_template_license_expired` | Expired | - |
@@ -701,7 +701,6 @@ In `data/ir_cron_data.xml`:
 | WB: License State Update | täglich 01:00 UTC | `wb.license.key._cron_update_states()` |
 | WB: Activation Reminders | täglich 08:00 UTC | `wb.license.key._cron_send_activation_reminders()` |
 | WB: Renewal Reminders | täglich 09:00 UTC | `wb.license.key._cron_send_renewal_reminders()` |
-| WB: Dezember Renewal Invoices | 01.12. 06:00 UTC | `sale.subscription._cron_generate_renewal_invoices()` |
 | WB: Trial Cleanup | täglich 02:00 UTC | `wb.license.trial.request._cron_cleanup_trials()` |
 | WB: Ticket Cleanup | täglich 03:00 UTC | `wb.activation.ticket._cron_cleanup_expired()` |
 | WB: Rate-Limit Cleanup | stündlich | `_cron_cleanup_rate_limits()` |

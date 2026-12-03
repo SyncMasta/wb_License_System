@@ -23,3 +23,5 @@ from . import test_dev_license_sales
 from . import test_trial_and_max_users
 from . import test_trial_security
 from . import test_constraints_odoo19
+from . import test_invoice_policy
+from . import test_subscription_period_payment

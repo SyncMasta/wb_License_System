@@ -10,13 +10,25 @@ Sicherheits-Kritisch:
 """
 
 import base64
+import hashlib
+import hmac as py_hmac
 import logging
 from datetime import timedelta
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import email_normalize
+from odoo.tools.misc import hmac as hmac_tool
 
 _logger = logging.getLogger(__name__)
+
+# Abo-Schluessel bleiben nach Periodenende aktiv bis Zahlungsziel + so viele
+# Tage (#105), uebersteuerbar per ir.config_parameter wb_subscription.abo_kulanz_tage
+ABO_KULANZ_TAGE = 14
+
+# Double-Opt-In (#100): Gueltigkeit des Bestaetigungslinks und HMAC-Scope
+NEWSLETTER_CONFIRM_DAYS = 7
+NEWSLETTER_TOKEN_SCOPE = 'wb_subscription.newsletter_optin'
 
 
 STATE_SELECTION = [
@@ -115,10 +127,16 @@ class WbLicenseKey(models.Model):
     activation_consent_ip = fields.Char(
         string='IP der Bestätigung', readonly=True, copy=False,
     )
+    newsletter_optin_requested_at = fields.Datetime(
+        string='Newsletter angefragt am', readonly=True, copy=False,
+        help="Zeitpunkt, zu dem beim Activate der Newsletter-Haken gesetzt und "
+             "die Bestätigungsmail (Double-Opt-In) verschickt wurde.",
+    )
     newsletter_optin_at = fields.Datetime(
-        string='Newsletter-Opt-In am', readonly=True, copy=False,
-        help="Zeitpunkt der Newsletter-Anmeldung beim Activate. "
-             "Leer = nicht angemeldet bzw. abgemeldet.",
+        string='Newsletter bestätigt am', readonly=True, copy=False,
+        help="Nachweis des Double-Opt-In: Zeitpunkt, zu dem der Link in der "
+             "Bestätigungsmail bestätigt wurde. Erst dann steht die Adresse in "
+             "der Newsletter-Liste des Produkts. Leer = nicht bestätigt.",
     )
     newsletter_optin_email = fields.Char(
         string='Newsletter-Email', readonly=True, copy=False,
@@ -993,8 +1011,8 @@ class WbLicenseKey(models.Model):
         if consents:
             self._log_consent_events(consents, ip, user_agent, domain, db_uuid)
             if consents.get('newsletter') and consents.get('email'):
-                self._add_to_product_newsletter(
-                    consents['email'], ip=ip, user_agent=user_agent)
+                # Double-Opt-In (#100): eingetragen wird erst nach Klick
+                self._wb_newsletter_send_confirmation()
 
         if self.product_code:
             install = self.env['wb.license.install'].sudo().search([
@@ -1021,7 +1039,7 @@ class WbLicenseKey(models.Model):
         if consents.get('refund_waiver'):
             vals['refund_waiver_confirmed_at'] = when
         if consents.get('newsletter') and consents.get('email'):
-            vals['newsletter_optin_at'] = when
+            vals['newsletter_optin_requested_at'] = when
             vals['newsletter_optin_email'] = (consents['email'] or '').strip()
         return vals
 
@@ -1044,28 +1062,150 @@ class WbLicenseKey(models.Model):
                 )
         if consents.get('newsletter') and consents.get('email'):
             Event.log_event(
-                self, 'newsletter_optin',
+                self, 'newsletter_optin_requested',
                 ip_address=ip, user_agent=user_agent,
                 domain=domain, db_uuid=db_uuid,
                 details={'email': consents['email']},
             )
 
-    def _add_to_product_newsletter(self, email, ip=None, user_agent=None):
-        """Trägt die Email in die Mailing-Liste ein, deren Name mit dem
-        Produkt-Code in eckigen Klammern beginnt (z. B. '[BITW] ...').
+    # ---------------------------------------------- Newsletter Double-Opt-In
 
-        Soft-Dependency: Wenn ``mass_mailing`` nicht installiert ist
-        bzw. keine passende Liste existiert, wird ein Warn-Event geloggt
-        und der Activate trotzdem durchgelassen.
+    def _wb_newsletter_token(self, expires):
+        """HMAC over license, normalized address and expiry (database.secret)."""
+        self.ensure_one()
+        message = '%s|%s|%s' % (
+            self.id, email_normalize(self.newsletter_optin_email or '') or '', int(expires))
+        return hmac_tool(self.env(su=True), NEWSLETTER_TOKEN_SCOPE, message)
+
+    def _wb_newsletter_confirm_url(self):
+        """Signed, time-limited confirmation link for the pending opt-in."""
+        self.ensure_one()
+        expires = int((fields.Datetime.now() + timedelta(
+            days=NEWSLETTER_CONFIRM_DAYS)).timestamp())
+        base = self.get_base_url()
+        return '%s/wb/newsletter/bestaetigen/%s/%s/%s' % (
+            base, self.id, expires, self._wb_newsletter_token(expires))
+
+    def _wb_newsletter_check_token(self, expires, token):
+        """True if ``token`` is valid for this license and not expired."""
+        self.ensure_one()
+        if not self.newsletter_optin_email or not self.newsletter_optin_requested_at:
+            return False
+        try:
+            expires = int(expires)
+        except (TypeError, ValueError):
+            return False
+        if expires < int(fields.Datetime.now().timestamp()):
+            return False
+        return py_hmac.compare_digest(str(token or ''), self._wb_newsletter_token(expires))
+
+    def _wb_newsletter_send_confirmation(self):
+        """Send the double-opt-in mail to the address given at activation.
+
+        Only when the product has a newsletter list; otherwise there is
+        nothing to subscribe to (info log, no address in the log).
+        """
+        self.ensure_one()
+        if not self.product_id.wb_newsletter_list_id:
+            _logger.info(
+                "[wb_subscription] Produkt %s hat keine Newsletter-Liste — "
+                "keine Bestätigungsmail für Lizenz %s.",
+                self.product_id.display_name, self.name)
+            return False
+        template = self.env.ref(
+            'wb_subscription.mail_template_newsletter_confirm', raise_if_not_found=False)
+        if not template:
+            _logger.warning("[wb_subscription] Vorlage Newsletter-Bestätigung fehlt.")
+            return False
+        # Nicht send_mail: das legte zur Adresse einen Kontakt (res.partner)
+        # an, obwohl sie noch unbestaetigt ist. Die Mail geht direkt an die
+        # eingegebene Adresse.
+        # compute_lang: Sprache aus dem Feld lang der Vorlage (Lizenznehmer);
+        # die eingegebene Adresse gehoert in der Regel zu ihm.
+        tmpl = template.sudo().with_context(wb_confirm_url=self._wb_newsletter_confirm_url())
+
+        def render(feld):
+            return tmpl._render_field(feld, self.ids, compute_lang=True)[self.id]
+
+        email_from = (render('email_from') or self.company_id.email_formatted
+                      or self.env.company.email_formatted)
+        self.env['mail.mail'].sudo().create({
+            'subject': render('subject'),
+            'body_html': render('body_html'),
+            # leer: Odoo nimmt die Standard-Absenderadresse des Mailservers
+            'email_from': email_from or False,
+            'email_to': self.newsletter_optin_email,
+            'model': self._name,
+            'res_id': self.id,
+            'auto_delete': True,
+        })
+        _logger.info(
+            "[wb_subscription] Newsletter-Bestätigungsmail für Lizenz %s versendet.",
+            self.name)
+        return True
+
+    def _wb_newsletter_confirm(self, ip=None, user_agent=None):
+        """Second step of the double opt-in: subscribe and record the proof.
+
+        Idempotent: an already confirmed opt-in is not recorded again.
+        :return: True if the address is (now) confirmed.
+        """
+        self.ensure_one()
+        if self.newsletter_optin_at:
+            return True
+        if not self._add_to_product_newsletter(
+                self.newsletter_optin_email, ip=ip, user_agent=user_agent):
+            return False
+        # sudo: Nachweisfelder sind readonly, die Bestaetigung kommt von einer
+        # oeffentlichen Route ohne Benutzer (Token wurde vorher geprueft).
+        self.sudo().write({'newsletter_optin_at': fields.Datetime.now()})
+        # Nachweis ohne Klartext: Hash der bestaetigten Adresse
+        normalized = email_normalize(self.newsletter_optin_email or '') or ''
+        self.env['wb.license.event'].sudo().log_event(
+            self, 'newsletter_optin', ip_address=ip, user_agent=user_agent,
+            details={'email_sha256': hashlib.sha256(normalized.encode()).hexdigest()})
+        return True
+
+    @api.model
+    def _wb_newsletter_optin_retention(self, days):
+        """Delete unconfirmed newsletter requests older than ``days`` (#100).
+
+        Clears address and request time on the key and deletes the request
+        events (address, IP, user agent). Confirmed opt-ins stay as proof.
+        :return: number of cleaned keys
+        """
+        grenze = fields.Datetime.now() - timedelta(days=days)
+        # sudo: Aufbewahrung ist ein Systemvorgang; Audit-Events sind per ORM
+        # nur als Superuser aenderbar/loeschbar.
+        keys = self.sudo().search([
+            ('newsletter_optin_at', '=', False),
+            ('newsletter_optin_requested_at', '!=', False),
+            ('newsletter_optin_requested_at', '<', grenze),
+        ])
+        if keys:
+            self.env['wb.license.event'].sudo().search([
+                ('license_id', 'in', keys.ids),
+                ('event_type', '=', 'newsletter_optin_requested'),
+            ]).unlink()
+            keys.write({'newsletter_optin_email': False,
+                        'newsletter_optin_requested_at': False})
+        return len(keys)
+
+    def _add_to_product_newsletter(self, email, ip=None, user_agent=None):
+        """Add the opt-in address to the product's newsletter list.
+
+        Only ``wb_newsletter_list_id`` counts. Without it nothing is added
+        (info log); there is deliberately no fallback to the service list
+        (``wb_mailing_list_id``) or to a name prefix search. Expiry or
+        revocation of the license never unsubscribes from this list.
         """
         self.ensure_one()
         Event = self.env['wb.license.event']
-        MailingList = self.env.get('mailing.list')
         MailingContact = self.env.get('mailing.contact')
-        if MailingList is None or MailingContact is None:
+        if MailingContact is None:
             _logger.info(
                 "[wb_subscription] mass_mailing nicht installiert — "
-                "Newsletter-Opt-In für %s übersprungen.", email)
+                "Newsletter-Opt-In für Lizenz %s übersprungen.", self.name)
             Event.log_event(
                 self, 'newsletter_optin_failed',
                 ip_address=ip, user_agent=user_agent,
@@ -1073,40 +1213,41 @@ class WbLicenseKey(models.Model):
             )
             return False
 
-        if not self.product_code:
-            Event.log_event(
-                self, 'newsletter_optin_failed',
-                ip_address=ip, user_agent=user_agent,
-                details={'reason': 'no_product_code', 'email': email},
-            )
-            return False
-
-        prefix = '[%s]' % self.product_code
-        mlist = MailingList.sudo().search(
-            [('name', '=like', prefix + '%'), ('active', '=', True)], limit=1)
+        mlist = self.product_id.wb_newsletter_list_id.sudo().filtered('active')
         if not mlist:
-            _logger.warning(
-                "[wb_subscription] Keine Mailing-Liste mit Prefix '%s' gefunden — "
-                "Newsletter-Opt-In für %s nicht eingetragen.", prefix, email)
-            Event.log_event(
-                self, 'newsletter_optin_failed',
-                ip_address=ip, user_agent=user_agent,
-                details={'reason': 'list_not_found', 'prefix': prefix,
-                         'email': email},
-            )
+            _logger.info(
+                "[wb_subscription] Produkt %s hat keine Newsletter-Liste — "
+                "Opt-In der Lizenz %s nicht eingetragen.",
+                self.product_id.display_name, self.name)
             return False
 
+        normalized = email_normalize(email)
+        if not normalized:
+            _logger.info(
+                "[wb_subscription] Newsletter-Opt-In der Lizenz %s: Adresse "
+                "ungültig, nicht eingetragen.", self.name)
+            return False
+
+        # Exakter Vergleich ueber email_normalized: '=ilike' behandelte '_'
+        # und '%' in der Adresse als Platzhalter und traefe fremde Kontakte.
         contact = MailingContact.sudo().search(
-            [('email', '=ilike', email)], limit=1)
+            [('email_normalized', '=', normalized)], limit=1)
         if not contact:
-            contact = MailingContact.sudo().create({
-                'email': email,
-                'name': email.split('@', 1)[0],
+            return MailingContact.sudo().create({
+                'email': email.strip(),
+                'name': normalized.split('@', 1)[0],
                 'list_ids': [(6, 0, [mlist.id])],
             })
-        else:
-            if mlist.id not in contact.list_ids.ids:
-                contact.sudo().write({'list_ids': [(4, mlist.id)]})
+        Subscription = self.env['mailing.subscription'].sudo()
+        subscription = Subscription.search([
+            ('contact_id', '=', contact.id),
+            ('list_id', '=', mlist.id),
+        ], limit=1)
+        if not subscription:
+            Subscription.create({'contact_id': contact.id, 'list_id': mlist.id})
+        elif subscription.opt_out:
+            # Neue, ausdrueckliche Einwilligung bei der Aktivierung
+            subscription.opt_out = False
         return contact
 
     def _compute_certificate_ids(self):
@@ -1310,6 +1451,62 @@ class WbLicenseKey(models.Model):
     # DEV-Lizenz: Upgrade und Umzug (DECISIONS.md #91-93)
     # ----------------------------------------
 
+    def _wb_reissue_activation_code(self):
+        """Issue a fresh activation code when the activation window expired.
+
+        Only for never-activated keys (state 'issued'). Same mechanism as the
+        first issuance in sale.order._wb_issue_license_keys: the code exists
+        only in RAM, is stored as bcrypt hash on the key and Fernet-encrypted
+        on a new portal ticket; the activation mail carries the portal link,
+        never the code. Open tickets with the old code are revoked.
+        Idempotent: does nothing while the current window is still open.
+
+        :return: True if a new code was issued.
+        """
+        self.ensure_one()
+        now = fields.Datetime.now()
+        if self.state != 'issued' or self.activated_at:
+            return False
+        if self.activation_expires_at and self.activation_expires_at >= now:
+            return False
+        # sudo: Hash, Ticket und verschluesselter Code sind nur fuer das System
+        # bzw. Lizenz-Manager les- und schreibbar; der Aufruf kommt aus dem
+        # Zahlungs-Hook, oft im Kontext eines Buchhaltungsbenutzers.
+        gen = self.env['wb.key.generator'].sudo()
+        Ticket = self.env['wb.activation.ticket'].sudo()
+        grace_days = self.product_id.wb_activation_grace_days or 90
+
+        # Erst alles berechnen, dann schreiben (W4): scheitert die
+        # Verschluesselung (z. B. Fernet-Schluessel fehlt), bleiben alter Hash
+        # und altes Ticket unveraendert.
+        activation_code = gen.generate_activation_code()
+        activation_hash = gen.hash_activation_code(activation_code)
+        encrypted = gen.encrypt_code(activation_code)
+        del activation_code
+
+        Ticket.search([
+            ('license_id', '=', self.id),
+            ('state', 'in', ('pending', 'awaiting_otp', 'code_revealed')),
+        ]).write({'state': 'revoked', 'encrypted_code': False,
+                  'current_otp_hash': False})
+        self.sudo().write({
+            'activation_hash': activation_hash,
+            'activation_expires_at': now + timedelta(days=grace_days),
+            'notified_activation_7d_at': False,
+            'notified_activation_30d_at': False,
+        })
+        Ticket.create({
+            'license_id': self.id,
+            'email': self.partner_id.email or '',
+            'encrypted_code': encrypted,
+        })
+        self.env['wb.license.event'].log_event(self, 'activation_code_reissued')
+        self._send_template('wb_subscription.mail_template_activation_instructions')
+        _logger.info(
+            "[wb_subscription] Neuer Aktivierungscode fuer %s (Fenster bis %s).",
+            self.name, self.activation_expires_at)
+        return True
+
     def _dev_order_line(self):
         """Die DEV-Zeile im Abo dieser DEV-Lizenz."""
         self.ensure_one()
@@ -1334,9 +1531,21 @@ class WbLicenseKey(models.Model):
         dev_line = self._dev_order_line()
         if not order or not dev_line or 'subscription_state' not in order._fields:
             raise UserError(_("Die DEV-Lizenz hat kein Abo mit DEV-Zeile."))
+        # Vor dem Anlegen pruefen: Odoo uebernimmt nur vorab abgerechnete,
+        # wiederkehrende Zeilen in den Upsell. Ohne Gutschriftzeile zahlte der
+        # Kunde den vollen Produktivpreis statt der Differenz.
+        if not dev_line.recurring_invoice or dev_line._is_postpaid_line():
+            raise UserError(_(
+                "Das Abo %(abo)s liefert keine DEV-Zeile für den Upsell. Das "
+                "DEV-Produkt muss wiederkehrend sein und nach Bestellung "
+                "abgerechnet werden (nicht nach Lieferung).", abo=order.name))
         upsell = order._create_renew_upsell_order(
             '7_upsell', _("Upgrade der DEV-Lizenz %s auf Produktiv.", self.name))
         upsell_dev = upsell.order_line.filtered(lambda l: l.parent_line_id == dev_line)
+        if not upsell_dev:
+            # Sicherheitsnetz, falls Odoo die Zeile aus anderem Grund weglaesst
+            raise UserError(_(
+                "Das Abo %(abo)s liefert keine DEV-Zeile für den Upsell.", abo=order.name))
         upsell_dev.product_uom_qty = -1
         upsell.write({
             'wb_upgrade_license_id': self.id,
@@ -1375,7 +1584,8 @@ class WbLicenseKey(models.Model):
             'bound_db_uuid': self.bound_db_uuid,
             'activated_fingerprint': gen.compute_fingerprint(
                 self.bound_domain or '', self.bound_db_uuid),
-            'valid_from': fields.Date.context_today(self),
+            # nicht nach valid_to: Upgrade-Zahlung kann nach Periodenende kommen (W1)
+            'valid_from': min(filter(None, [fields.Date.context_today(self), self.valid_to])),
             'valid_to': self.valid_to,
             'activated_at': now,
             'activation_hash_method': 'upgrade',
@@ -1547,6 +1757,53 @@ class WbLicenseKey(models.Model):
     # Cron-Methoden
     # ----------------------------------------
 
+    def _wb_running_subscription(self):
+        """Return the running Odoo subscription of this key, else empty."""
+        self.ensure_one()
+        # sudo: Abo und Rechnungen fuer den Zustands-Cron und die Erinnerungen
+        # lesen, unabhaengig von Verkaufsrechten
+        order = self.sale_order_id.sudo()
+        if not order or 'subscription_state' not in order._fields:
+            return order.browse()
+        if order.subscription_state == '7_upsell':
+            order = order.subscription_id
+        # Verlaengert/Plan gewechselt (#107): dem Nachfolger folgen, falls die
+        # Schluessel (noch) am alten Auftrag haengen
+        if order:
+            order = order._wb_current_renewal()
+        if order.is_subscription and order.subscription_state in ('3_progress', '4_paused'):
+            return order
+        return order.browse()
+
+    def _wb_abo_zahlfrist(self, subscription):
+        """Last day the key stays active after its paid period (#105).
+
+        Earliest due date of an unpaid posted invoice of the subscription for
+        a later period, plus the grace days. Without such an invoice (not yet
+        invoiced) ``valid_to`` counts as due date.
+        """
+        self.ensure_one()
+        kulanz = self.env['wb.license.event']._retention_days(
+            'wb_subscription.abo_kulanz_tage', ABO_KULANZ_TAGE)
+        lines = self.env['account.move.line'].sudo().search([
+            ('subscription_id', '=', subscription.id),
+            ('move_id.move_type', '=', 'out_invoice'),
+            ('move_id.state', '=', 'posted'),
+            ('deferred_end_date', '>', self.valid_to),
+        ])
+        # Offen = gebucht, nicht bezahlt/gutgeschrieben, Restbetrag > 0
+        offen = lines.move_id.filtered(
+            lambda m: m.payment_state not in ('paid', 'in_payment', 'reversed')
+            and not m.currency_id.is_zero(m.amount_residual))
+        faellig = [m.invoice_date_due or m.invoice_date for m in offen if m.invoice_date_due or m.invoice_date]
+        stichtag = min(faellig) if faellig else self.valid_to
+        return stichtag + timedelta(days=kulanz)
+
+    def _wb_abo_zahlfrist_laeuft(self, today):
+        self.ensure_one()
+        sub = self._wb_running_subscription()
+        return bool(sub) and today <= self._wb_abo_zahlfrist(sub)
+
     @api.model
     def _cron_update_states(self):
         """Täglicher State-Übergang basierend auf Datum + followup_status.
@@ -1556,6 +1813,13 @@ class WbLicenseKey(models.Model):
         - 'grace' → 'active': wenn followup_status zurück auf 'no_action_needed'
         - 'grace' → 'expired': wenn grace_until überschritten
         - 'trial' → 'expired': wenn valid_to überschritten
+
+        Abo-Schlüssel (#105): Ist die Periode vorbei, das Abo aber laufend,
+        bleibt der Schlüssel 'active', bis die offene Abo-Rechnung der neuen
+        Periode mehr als ``wb_subscription.abo_kulanz_tage`` (Standard 14)
+        Tage über ihr Zahlungsziel unbezahlt ist. Erst danach gelten die
+        Regeln oben. ``valid_to`` bleibt das Ende der bezahlten Periode; der
+        Client wertet bei 'active' das Datum nicht aus.
         """
         today = fields.Date.today()
         candidates = self.search([
@@ -1571,6 +1835,11 @@ class WbLicenseKey(models.Model):
                 if rec.valid_to and rec.valid_to < today:
                     new_state = 'expired'
             elif rec.state == 'active':
+                if (rec.valid_to and rec.valid_to < today
+                        and rec._wb_abo_zahlfrist_laeuft(today)):
+                    # Abo laeuft, Rechnung der neuen Periode noch in der
+                    # Zahlfrist + Kulanz: bleibt aktiv, keine Mails (#105)
+                    continue
                 if followup_status == 'with_overdue_invoices':
                     new_state = 'grace'
                 elif rec.valid_to and rec.valid_to < today:
@@ -1601,7 +1870,14 @@ class WbLicenseKey(models.Model):
         for rec in candidates:
             if not rec.create_date:
                 continue
-            age = now - rec.create_date
+            # Ab Beginn des aktuellen Aktivierungsfensters zaehlen: Nach einem
+            # neuen Code (_wb_reissue_activation_code) beginnen die Erinnerungen
+            # von vorn, statt sofort "30 Tage offen" zu melden.
+            start = rec.create_date
+            if rec.activation_expires_at:
+                grace_days = rec.product_id.wb_activation_grace_days or 90
+                start = max(start, rec.activation_expires_at - timedelta(days=grace_days))
+            age = now - start
 
             if age >= timedelta(days=30) and not rec.notified_activation_30d_at:
                 rec._send_template('wb_subscription.mail_template_activation_reminder_30d')
@@ -1644,6 +1920,9 @@ class WbLicenseKey(models.Model):
         ])
         for rec in candidates:
             if not rec.valid_to:
+                continue
+            if rec._wb_running_subscription():
+                # Laufendes Abo verlaengert sich selbst, keine Erinnerung (#105)
                 continue
             days_until = (rec.valid_to - today).days
 

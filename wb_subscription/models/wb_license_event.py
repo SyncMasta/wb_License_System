@@ -17,6 +17,8 @@ _logger = logging.getLogger(__name__)
 
 EVENT_TYPES = [
     ('key_generated', 'Key generiert'),
+    ('key_generated_manual', 'Key manuell erzeugt (Assistent)'),
+    ('activation_code_reissued', 'Neuer Aktivierungscode (Fenster abgelaufen)'),
     ('activation', 'Erstaktivierung erfolgreich'),
     ('activation_failed', 'Aktivierung fehlgeschlagen'),
     ('ticket_viewed', 'Ticket-Link geöffnet'),
@@ -44,7 +46,8 @@ EVENT_TYPES = [
     ('terms_accepted', 'AGB beim Activate bestätigt'),
     ('privacy_accepted', 'Datenschutzhinweis beim Activate bestätigt'),
     ('refund_waiver_confirmed', 'Verzicht auf Gutschrift bestätigt'),
-    ('newsletter_optin', 'Newsletter-Opt-In beim Activate'),
+    ('newsletter_optin_requested', 'Newsletter angefragt (Bestätigungsmail versendet)'),
+    ('newsletter_optin', 'Newsletter-Anmeldung bestätigt (Double-Opt-In)'),
     ('newsletter_optin_failed', 'Newsletter-Opt-In fehlgeschlagen (Liste fehlt o.ä.)'),
     ('download', 'Modul-Tarball aus Kunden-Portal heruntergeladen'),
     ('auto_bind_armed', 'Auto-Bind armiert (Vertrieb)'),
@@ -96,6 +99,7 @@ class WbLicenseEvent(models.Model):
     # uebersteuerbar, damit sie ohne Code-Aenderung nachgezogen werden koennen.
     RETENTION_PII_DAYS_DEFAULT = 90
     RETENTION_PING_DAYS_DEFAULT = 400
+    RETENTION_NEWSLETTER_OPTIN_DAYS_DEFAULT = 30
 
     @api.model
     def _retention_days(self, param, default):
@@ -116,12 +120,14 @@ class WbLicenseEvent(models.Model):
 
     @api.model
     def _cron_apply_retention(self):
-        """Zwei Stufen, bewusst getrennt.
+        """Drei Stufen, bewusst getrennt.
 
         1. Nach 90 Tagen werden IP und User-Agent genullt. Das Event selbst
            bleibt: es traegt den Nachweis, dass etwas passiert ist, und den
            braucht man auch nach Jahren noch (Aktivierung, Sperrung, NFR).
-        2. Nach 400 Tagen werden reine ``ping``-Events geloescht. Sie sind die
+        2. Unbestaetigte Newsletter-Anfragen (Double-Opt-In, #100) werden nach
+           30 Tagen geloescht (Adresse und Zeitpunkt am Schluessel, Events).
+        3. Nach 400 Tagen werden reine ``ping``-Events geloescht. Sie sind die
            Masse (rund vier pro Mandant und Tag) und haben nach Ablauf keinen
            Aussagewert mehr. Alle anderen Event-Typen bleiben erhalten.
 
@@ -159,6 +165,21 @@ class WbLicenseEvent(models.Model):
                 _logger.exception(
                     "[wb_subscription] Event-Anonymisierung fehlgeschlagen, "
                     "naechster Lauf versucht es erneut: %s", exc)
+
+        optin_tage = self._retention_days(
+            'wb_subscription.retention_newsletter_optin_days',
+            self.RETENTION_NEWSLETTER_OPTIN_DAYS_DEFAULT)
+        if optin_tage:
+            try:
+                with self.env.cr.savepoint():
+                    anzahl = self.env['wb.license.key']._wb_newsletter_optin_retention(optin_tage)
+                _logger.info(
+                    "[wb_subscription] Retention: %d unbestaetigte Newsletter-"
+                    "Anfragen geloescht (aelter als %d Tage)", anzahl, optin_tage)
+            except Exception as exc:
+                _logger.exception(
+                    "[wb_subscription] Loeschen unbestaetigter Newsletter-Anfragen "
+                    "fehlgeschlagen, naechster Lauf versucht es erneut: %s", exc)
 
         if ping_tage:
             try:

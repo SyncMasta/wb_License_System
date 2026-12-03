@@ -82,12 +82,12 @@ class TestLicenseCreateWizard(TransactionCase):
     # --------------------------------------------------- Validity-Constraint
 
     def test_constraint_valid_to_after_valid_from(self):
-        wiz = self._make_wizard(
-            valid_from=fields.Date.today() + timedelta(days=10),
-            valid_to=fields.Date.today() + timedelta(days=5),
-        )
+        # Die Pruefung ist ein @api.constrains und greift schon beim Anlegen
         with self.assertRaises(UserError):
-            wiz._check_validity_range()
+            self._make_wizard(
+                valid_from=fields.Date.today() + timedelta(days=10),
+                valid_to=fields.Date.today() + timedelta(days=5),
+            )
 
     # --------------------------------------------------------- Create-Path
 

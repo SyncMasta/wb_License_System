@@ -1,6 +1,6 @@
 {
     'name': 'WB Subscription & License Platform',
-    'version': '19.0.2.14.2',
+    'version': '19.0.2.18.0',
     'category': 'Sales/Subscriptions',
     'summary': 'Vertriebs-Backend für WISSEN BERATUNG Produkt-Module',
     'description': """
@@ -45,6 +45,7 @@ Siehe ARCHITECTURE.md v1.5 für Details.
         'data/ir_sequence_data.xml',
         'data/wb_license_tag_data.xml',
         'data/mail_template_data.xml',
+        'data/mail_template_newsletter.xml',
         'data/eula_templates.xml',
         'data/ir_cron_data.xml',
         'reports/license_certificate_report.xml',
@@ -70,6 +71,7 @@ Siehe ARCHITECTURE.md v1.5 für Details.
         'views/portal_templates.xml',
         'views/portal_downloads_templates.xml',
         'views/public_verify_templates.xml',
+        'views/newsletter_optin_templates.xml',
         'views/wb_dashboard_views.xml',
         'views/menu.xml',
     ],

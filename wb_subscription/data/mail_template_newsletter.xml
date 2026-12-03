@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+
+        <!-- Double-Opt-In (#100): Link kommt aus dem Kontext (wb_confirm_url),
+             die Adresse ist die beim Activate eingegebene, nicht die des Partners. -->
+        <record id="mail_template_newsletter_confirm" model="mail.template">
+            <field name="name">WB: Newsletter bestätigen (Double-Opt-In)</field>
+            <field name="model_id" ref="model_wb_license_key"/>
+            <field name="lang">{{ object.partner_id.lang }}</field>
+            <field name="subject">[WISSEN BERATUNG] Bitte bestätigen: Newsletter {{ object.product_id.name }}</field>
+            <field name="email_from">{{ object.company_id.email or '' }}</field>
+            <field name="email_to">{{ object.newsletter_optin_email or '' }}</field>
+            <field name="body_html" type="html">
+                <div style="font-family: Arial, sans-serif; color: #222;">
+                    <p>Guten Tag,</p>
+                    <p>bei der Aktivierung von <strong t-out="object.product_id.name"/> wurde
+                       der Newsletter für diese Adresse angefordert.</p>
+                    <p><a t-att-href="ctx.get('wb_confirm_url')">Anmeldung bestätigen</a></p>
+                    <p>Der Link gilt 7 Tage. Ohne Bestätigung tragen wir Sie nicht ein.
+                       Wenn Sie nichts angefordert haben, ignorieren Sie diese Mail.</p>
+                    <p>Viele Grüße<br/>Tobias Wissen<br/>WISSEN BERATUNG</p>
+                </div>
+            </field>
+            <field name="auto_delete" eval="True"/>
+        </record>
+
+    </data>
+</odoo>
