@@ -1,14 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Tests fuer Test-DB-Eval, DEV-Lizenz und fremde Instanzen (DECISIONS.md #80-82)."""
+"""Tests fuer Test-DB-Eval, DEV-Lizenz und fremde Instanzen (DECISIONS.md #80-82).
+
+Seit Audit 12/2026 aendert /check nur mit gueltiger HMAC-Signatur Zustand;
+unsignierte Checks sind rein lesend (``readonly``).
+"""
 
 import json
 import os
+import time
+import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from odoo import fields
 from odoo.tests import HttpCase, TransactionCase, tagged
 
+from odoo.addons.wb_subscription.controllers.api_signature import ENFORCEMENT_PARAM
 from odoo.addons.wb_subscription.models.wb_license_instance import (
     EVAL_DAYS, MAX_PARALLEL_EVALS, MISMATCH_GRACE_DAYS,
 )
@@ -126,6 +134,52 @@ class TestInstanceResolution(_InstanceSetup, TransactionCase):
         self.license.state = 'revoked'
         self.assertIsNone(self._resolve('https://kopie.example.com', 'db-copy-4', True))
 
+    def _free_dev_license(self):
+        """Freie DEV-Lizenz (nach Umzug, ohne Bindung) zur Produktivlizenz."""
+        return self.env['wb.license.key'].create({
+            'product_id': self.license.product_id.id,
+            'partner_id': self.license.partner_id.id,
+            'parent_license_id': self.license.id,
+            'state': 'active',
+            'valid_from': fields.Date.today(),
+            'valid_to': fields.Date.today() + timedelta(days=30),
+            'activated_at': fields.Datetime.now(),
+            'activation_hash_method': 'dev',
+        })
+
+    def test_readonly_unknown_instance_changes_nothing(self):
+        """Unsignierter Check: keine Instanz, keine Eval, keine Kulanz, keine
+        freie DEV-Lizenz, kein Telegram (Audit 12/2026)."""
+        dev = self._free_dev_license()
+        with patch.object(type(self.license), '_send_telegram') as telegram:
+            for neutralized in (True, False):
+                res = self.license.resolve_instance(
+                    'https://fremd.example.com', 'db-ro-1', neutralized, readonly=True)
+                self.assertEqual(res, {'status': 'mismatch', 'until': None})
+        telegram.assert_not_called()
+        self.assertFalse(self._instance('db-ro-1'))
+        self.assertFalse(dev.bound_db_uuid)
+
+    def test_readonly_existing_instance_keeps_stored_state(self):
+        """Eine schon vergebene Eval gilt auch unsigniert, ohne Schreiben."""
+        res = self._resolve('https://test.kunde.example.com', 'db-ro-2', True)
+        self.assertEqual(res['status'], 'eval')
+        inst = self._instance('db-ro-2')
+        inst.last_seen_at = fields.Datetime.now() - timedelta(days=3)
+        seen_before = inst.last_seen_at
+        res_ro = self.license.resolve_instance(
+            'https://test.kunde.example.com', 'db-ro-2', True, readonly=True)
+        self.assertEqual(res_ro, res)
+        self.assertEqual(inst.last_seen_at, seen_before)
+
+    def test_readonly_does_not_start_grace_for_known_instance(self):
+        """Bekannte Instanz ohne Kulanz bekommt unsigniert keine neue."""
+        self._resolve('https://test.example.com', 'db-ro-3', True)
+        res = self.license.resolve_instance(
+            'https://test.example.com', 'db-ro-3', False, readonly=True)
+        self.assertEqual(res['status'], 'mismatch')
+        self.assertFalse(self._instance('db-ro-3').mismatch_until)
+
     def test_unbound_dev_license_is_not_valid(self):
         dev = self.env['wb.license.key'].create({
             'product_id': self.license.product_id.id,
@@ -154,14 +208,91 @@ class TestCheckEndpointInstance(_InstanceSetup, HttpCase):
         cls._restore_env()
         super().tearDownClass()
 
-    def _check(self, domain, db_uuid, **extra):
+    def setUp(self):
+        super().setUp()
+        # Wie ein ausgelieferter Client: Key mit Secret, Enforcement auf dem
+        # Default (Parameter nicht gesetzt = 'required').
+        gen = self.env['wb.key.generator']
+        self.secret = gen.generate_api_secret()
+        self.license.write({
+            'api_secret_enc': gen.encrypt_code(self.secret),
+            'api_secret_hint': self.secret[-4:],
+        })
+        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, False)
+
+    def _check(self, domain, db_uuid, signed=True, **extra):
         params = dict(key=self.license.name, domain=domain, db_uuid=db_uuid, **extra)
-        resp = self.url_open(
-            '/api/license/check',
-            data=json.dumps({'jsonrpc': '2.0', 'method': 'call', 'params': params}),
-            headers={'Content-Type': 'application/json'},
-        )
+        body = json.dumps({'jsonrpc': '2.0', 'method': 'call', 'params': params})
+        headers = {'Content-Type': 'application/json'}
+        if signed:
+            timestamp = str(int(time.time()))
+            nonce = uuid.uuid4().hex
+            signature = self.env['wb.key.generator'].compute_request_signature(
+                self.secret, self.license.name, timestamp, nonce, body)
+            headers.update({
+                'X-WB-Key': self.license.name,
+                'X-WB-Timestamp': timestamp,
+                'X-WB-Nonce': nonce,
+                'X-WB-Signature': 'v1=' + signature,
+            })
+        resp = self.url_open('/api/license/check', data=body, headers=headers)
         return resp.json()['result']
+
+    def _ping_events(self):
+        return self.env['wb.license.event'].search_count([
+            ('license_id', '=', self.license.id), ('event_type', '=', 'ping')])
+
+    def test_signed_check_records_ping(self):
+        pings, events = self.license.ping_count_total, self._ping_events()
+        res = self._check(PROD_DOMAIN, PROD_UUID)
+        self.assertEqual(res['state'], 'active')
+        self.assertEqual(self.license.ping_count_total, pings + 1)
+        self.assertEqual(self._ping_events(), events + 1)
+
+    def test_required_by_default_rejects_unsigned(self):
+        """Default 'required': Key mit Secret muss signieren."""
+        pings = self.license.ping_count_total
+        res = self._check('https://test.example.com', 'db-http-req', signed=False,
+                          is_neutralized=True)
+        self.assertEqual(res, {'error': 'SIGNATURE_REQUIRED'})
+        self.assertEqual(self.license.ping_count_total, pings)
+        self.assertFalse(self.env['wb.license.instance'].search(
+            [('db_uuid', '=', 'db-http-req')]))
+
+    def test_unknown_enforcement_value_falls_back_to_required(self):
+        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, 'bogus')
+        res = self._check(PROD_DOMAIN, PROD_UUID, signed=False)
+        self.assertEqual(res, {'error': 'SIGNATURE_REQUIRED'})
+
+    def _assert_unsigned_is_readonly(self):
+        pings, events = self.license.ping_count_total, self._ping_events()
+        with patch.object(type(self.license), '_send_telegram') as telegram:
+            for uuid_, neutralized in (('db-http-ro-1', True), ('db-http-ro-2', False)):
+                res = self._check(f'https://{uuid_}.example.com', uuid_, signed=False,
+                                  is_neutralized=neutralized)
+                self.assertEqual(res['state'], 'expired')
+                self.assertEqual(res['instance']['status'], 'mismatch')
+            res = self._check(PROD_DOMAIN, PROD_UUID, signed=False)
+            self.assertEqual(res['state'], 'active')
+        telegram.assert_not_called()
+        self.assertEqual(self.license.ping_count_total, pings)
+        self.assertEqual(self._ping_events(), events)
+        self.assertFalse(self.env['wb.license.instance'].search(
+            [('db_uuid', 'in', ('db-http-ro-1', 'db-http-ro-2'))]))
+
+    def test_unsigned_check_is_readonly_in_optional_mode(self):
+        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, 'optional')
+        self._assert_unsigned_is_readonly()
+
+    def test_unsigned_check_without_secret_is_readonly_in_required_mode(self):
+        """Key ohne Secret darf in 'required' unsigniert pruefen, aendert aber nichts."""
+        self.license.write({'api_secret_enc': False, 'api_secret_hint': False})
+        self._assert_unsigned_is_readonly()
+
+    def test_invalid_signature_is_rejected(self):
+        self.secret = 'WBS-' + 'x' * 43
+        res = self._check('https://test.example.com', 'db-http-bad', is_neutralized=True)
+        self.assertEqual(res, {'error': 'SIGNATURE_INVALID'})
 
     def test_bound_instance_has_no_instance_block(self):
         res = self._check(PROD_DOMAIN, PROD_UUID)

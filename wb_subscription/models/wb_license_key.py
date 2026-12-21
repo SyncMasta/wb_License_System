@@ -1430,9 +1430,12 @@ class WbLicenseKey(models.Model):
             return True
         return self._normalize_domain(domain) == self._normalize_domain(self.bound_domain)
 
-    def resolve_instance(self, domain, db_uuid, is_neutralized):
+    def resolve_instance(self, domain, db_uuid, is_neutralized, readonly=False):
         """Prueft beim Check, ob der Ping von der gebundenen Instanz kommt.
 
+        :param readonly: True fuer unsignierte Checks. Dann wird nur der
+            gespeicherte Stand gelesen: keine neue Instanz, keine Eval, keine
+            Kulanz, keine freie DEV-Lizenz, kein Telegram (Audit 12/2026).
         :return: None fuer die gebundene Instanz (Antwort wie bisher), sonst
             dict ``{'status': ..., 'until': date|None}`` aus
             ``wb.license.instance``. Siehe DECISIONS.md #80-82.
@@ -1458,7 +1461,7 @@ class WbLicenseKey(models.Model):
             # Test (DECISIONS.md #94).
             return {'status': 'mismatch', 'until': None}
         return self.env['wb.license.instance']._resolve(
-            self, domain, db_uuid, is_neutralized)
+            self, domain, db_uuid, is_neutralized, readonly=readonly)
 
     # ----------------------------------------
     # DEV-Lizenz: Upgrade und Umzug (DECISIONS.md #91-93)
