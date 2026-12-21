@@ -160,6 +160,8 @@ class TestCertificateNoKey(HttpCase):
         rec = self.env['wb.license.key'].with_user(self.manager).create({
             'product_id': self.product.id,
             'partner_id': self.partner.id,
+            'valid_from': fields.Date.today(),
+            'valid_to': fields.Date.today() + timedelta(days=365),
         })
         self.assertTrue(rec.verify_token)
 

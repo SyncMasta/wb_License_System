@@ -168,6 +168,7 @@ class TestRpcExposure(TransactionCase):
             'state': 'active',
             'valid_from': fields.Date.today(),
             'valid_to': fields.Date.today() + timedelta(days=365),
+            'activated_at': fields.Datetime.now(),
         })
 
     def test_api_secret_buttons_need_manager(self):
