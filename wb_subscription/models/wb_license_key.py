@@ -358,7 +358,7 @@ class WbLicenseKey(models.Model):
     auto_bind_armed_until = fields.Datetime(
         string='Auto-Bind Ablauf',
         copy=False,
-        help="Auto-Disarm-Zeitpunkt (default 24h nach Armieren). Schuetzt "
+        help="Auto-Disarm-Zeitpunkt (default 1 h nach Armieren). Schuetzt "
              "vor stehengelassenen Armierungen falls der Kunde nicht zeitnah "
              "installiert.",
     )
@@ -639,12 +639,16 @@ class WbLicenseKey(models.Model):
     # Auto-Bind (Zero-Touch-Aktivierung)
     # ----------------------------------------
 
-    AUTO_BIND_DEFAULT_HOURS = 24
+    # Armier-Fenster fuer Auto-Bind. Kurz gehalten (Audit 12/2026): ohne
+    # Besitznachweis bindet /api/license/lookup an jede db_uuid, die Produkt-
+    # code und Domain bzw. E-Mail kennt. Der Besitznachweis (E-Mail-OTP bzw.
+    # Domain-Challenge) kommt mit dem naechsten Client-Release.
+    AUTO_BIND_DEFAULT_HOURS = 1
 
     def action_arm_auto_bind(self):
         """Armiert die Lizenz fuer /api/license/lookup-Auto-Bind.
 
-        Default-Frist: 24h. Wenn der Kunde in dem Fenster ein passendes
+        Default-Frist: 1 h (AUTO_BIND_DEFAULT_HOURS). Wenn der Kunde in dem Fenster ein passendes
         Produkt-Modul installiert, wird die Lizenz vom Server selbst an
         seine db_uuid gebunden — kein manueller Activate-Wizard noetig.
 

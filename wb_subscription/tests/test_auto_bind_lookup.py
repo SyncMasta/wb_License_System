@@ -3,6 +3,7 @@
 Deckt ab:
 - arm/disarm-Workflow (Pflichtfelder, State-Guards)
 - Match-Logik: Domain-Match, Email-Match, Domain-Normalisierung
+- Armier-Fenster 1 h: innerhalb bindbar, danach nicht mehr
 - Spoofing-Resistenz: kein armed-Flag → kein Match, abgelaufenes Fenster
   → kein Match, falsche Domain → kein Match, schon gebundene db_uuid → kein
   Match (ausser idempotent dieselbe), revoked-State → kein Match
@@ -134,6 +135,32 @@ class TestAutoBindLookup(TransactionCase):
         match = self.env['wb.license.key']._lookup_for_auto_bind(
             'AUTO', 'db-x', 'kunde.odoo.com', '')
         self.assertFalse(match)
+
+    def test_arm_window_is_one_hour(self):
+        """Audit 12/2026: Armier-Fenster 1 h statt 24 h."""
+        license = self._make_license(pre_assigned_domain='kunde.odoo.com')
+        license.action_arm_auto_bind()
+        self.assertEqual(
+            license.auto_bind_armed_until - license.auto_bind_armed_at,
+            timedelta(hours=1))
+
+    def _lookup_at(self, moment):
+        with patch.object(fields.Datetime, 'now', return_value=moment):
+            return self.env['wb.license.key']._lookup_for_auto_bind(
+                'AUTO', 'db-x', 'kunde.odoo.com', '')
+
+    def test_lookup_bindable_within_one_hour(self):
+        license = self._make_license(pre_assigned_domain='kunde.odoo.com')
+        license.action_arm_auto_bind()
+        armed_at = license.auto_bind_armed_at
+        self.assertEqual(self._lookup_at(armed_at + timedelta(minutes=59)), license)
+
+    def test_lookup_not_bindable_after_one_hour(self):
+        license = self._make_license(pre_assigned_domain='kunde.odoo.com')
+        license.action_arm_auto_bind()
+        armed_at = license.auto_bind_armed_at
+        self.assertFalse(self._lookup_at(armed_at + timedelta(hours=1)))
+        self.assertFalse(self._lookup_at(armed_at + timedelta(hours=2)))
 
     def test_lookup_no_match_wrong_domain(self):
         license = self._make_license(pre_assigned_domain='kunde.odoo.com')
