@@ -117,12 +117,13 @@
         <t t-call="wb_subscription.portal_layout_minimal">
             <h1>Lizenz nicht gefunden</h1>
             <div class="wb_portal_error">
-                Die Zertifikat-Nr. bzw. der Lizenzschlüssel <code t-out="key"/> ist uns nicht bekannt.
+                Der Prüf-Code bzw. Lizenzschlüssel <code t-out="key"/> ist uns nicht bekannt.
             </div>
             <p>
-                Wenn Sie die Angabe von einem Zertifikat oder einer Lieferantenrechnung
-                haben, prüfen Sie bitte die Schreibweise (Bindestriche,
-                Groß-/Kleinschreibung). Bei Fragen: support@wissen-beratung.de
+                Geprüft wird mit dem Prüf-Code aus dem QR-Code des Zertifikats
+                (20 Zeichen, z. B. ABCD-EFGH-JKMN-PQRS-TUVW). Die Zertifikat-Nr.
+                selbst ist kein Prüf-Code. Bitte prüfen Sie die Angabe auf
+                Tippfehler. Bei Fragen: support@wissen-beratung.de
             </p>
         </t>
     </template>

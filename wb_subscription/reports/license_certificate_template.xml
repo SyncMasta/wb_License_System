@@ -88,7 +88,12 @@
                     <section class="wb_cert_verify">
                         <div class="wb_cert_verify_text">
                             <div class="wb_cert_verify_label">Online-Verifikation</div>
+                            <!-- QR und URL tragen das zufaellige Pruef-Token, nicht die
+                                 fortlaufende Zertifikat-Nr. (Audit 12/2026, nicht abzaehlbar). -->
                             <div class="wb_cert_verify_url" t-out="o._get_verify_url()"/>
+                            <div t-if="o.verify_token" class="wb_cert_verify_code">
+                                Prüf-Code: <t t-out="o._get_verify_token_display()"/>
+                            </div>
                         </div>
                         <div class="wb_cert_qr">
                             <img t-att-src="'/report/barcode/?type=QR&amp;value=' + o._get_verify_url() + '&amp;width=120&amp;height=120'"

@@ -223,6 +223,7 @@
                         <page string="Zertifikate" name="certificates">
                             <group>
                                 <field name="certificate_number" readonly="1"/>
+                                <field name="verify_token" readonly="1"/>
                                 <field name="issue_date" readonly="1"/>
                                 <field name="certificate_count" readonly="1"/>
                             </group>

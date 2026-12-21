@@ -14,10 +14,12 @@ import hashlib
 import hmac as py_hmac
 import html
 import logging
+import re
+import secrets
 from datetime import timedelta
 
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import email_normalize
 from odoo.tools.misc import hmac as hmac_tool
 
@@ -30,6 +32,36 @@ ABO_KULANZ_TAGE = 14
 # Double-Opt-In (#100): Gueltigkeit des Bestaetigungslinks und HMAC-Scope
 NEWSLETTER_CONFIRM_DAYS = 7
 NEWSLETTER_TOKEN_SCOPE = 'wb_subscription.newsletter_optin'
+
+# Pruef-Token fuer QR-Code und /license/verify (Audit 12/2026, Entscheidung
+# 21.12.2026). Ersetzt die fortlaufende Zertifikat-Nr. als Suchschluessel,
+# weil sich die Nummern durchzaehlen lassen. Alphabet ohne 0/O/1/I/L
+# (verwechslungsarm beim Abtippen): 23 Buchstaben + 8 Ziffern = 31 Zeichen.
+# Entropie: 20 * log2(31) = 20 * 4,954 = ~99,1 Bit (Ziel >= 96 Bit).
+VERIFY_TOKEN_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+VERIFY_TOKEN_LENGTH = 20
+VERIFY_TOKEN_GROUP = 4
+VERIFY_TOKEN_MAX_ATTEMPTS = 5
+VERIFY_TOKEN_RE = re.compile(
+    r'^[%s]{%d}$' % (VERIFY_TOKEN_ALPHABET, VERIFY_TOKEN_LENGTH))
+
+
+def normalize_verify_token(value):
+    """Normalise user input to the stored token form.
+
+    Removes hyphens and whitespace and upper-cases. Returns '' if the
+    result is not a well-formed token (wrong length or characters).
+    """
+    cleaned = re.sub(r'[\s-]+', '', value or '').upper()
+    return cleaned if VERIFY_TOKEN_RE.match(cleaned) else ''
+
+
+def format_verify_token(token):
+    """Display form in groups of four: XXXX-XXXX-XXXX-XXXX-XXXX."""
+    token = token or ''
+    return '-'.join(
+        token[i:i + VERIFY_TOKEN_GROUP]
+        for i in range(0, len(token), VERIFY_TOKEN_GROUP))
 
 
 STATE_SELECTION = [
@@ -298,6 +330,13 @@ class WbLicenseKey(models.Model):
         readonly=True,
         help="Fortlaufende Nummer LIZ-YYYY-NNNNN. Wird beim ersten PDF-Erzeugen vergeben.",
     )
+    verify_token = fields.Char(
+        string='Prüf-Token',
+        copy=False,
+        readonly=True,
+        help="Zufälliges Token für QR-Code und Online-Verifikation (20 Zeichen, "
+             "~99 Bit). Wird serverseitig erzeugt und ist nicht änderbar.",
+    )
     certificate_ids = fields.One2many(
         'ir.attachment',
         compute='_compute_certificate_ids',
@@ -378,6 +417,9 @@ class WbLicenseKey(models.Model):
 
     # Odoo 19 ignoriert _sql_constraints; deshalb models.Constraint
     _name_unique = models.Constraint('UNIQUE(name)', 'Lizenzschlüssel muss eindeutig sein.')
+    _verify_token_unique = models.UniqueIndex(
+        '(verify_token) WHERE verify_token IS NOT NULL',
+        'Prüf-Token muss eindeutig sein.')
     _instance_limit_positive = models.Constraint(
         'CHECK(instance_limit >= 1)', 'instance_limit muss mindestens 1 sein.')
     _max_users_not_negative = models.Constraint(
@@ -475,8 +517,14 @@ class WbLicenseKey(models.Model):
         und dann verworfen. Für die spätere Portal-Anzeige muss er beim
         Caller (sale.order._wb_issue_license_keys) parallel an das
         Ticket übergeben werden (Fernet-encrypted).
+
+        verify_token is always generated here; only superuser code may
+        pass one explicitly (see _check_verify_token_write).
         """
+        self._check_verify_token_write(vals_list, on_create=True)
         for vals in vals_list:
+            if not vals.get('verify_token'):
+                vals['verify_token'] = self._generate_verify_token()
             if not vals.get('name'):
                 product = self.env['product.product'].browse(vals.get('product_id'))
                 code = product.wb_technical_code
@@ -511,6 +559,7 @@ class WbLicenseKey(models.Model):
         'grace' triggert nichts — Lizenz funktioniert noch, Kunde soll
         Service-Mails weiter bekommen.
         """
+        self._check_verify_token_write([vals])
         old_states = {}
         if 'state' in vals:
             old_states = {rec.id: rec.state for rec in self}
@@ -526,6 +575,57 @@ class WbLicenseKey(models.Model):
                 elif new in ('expired', 'revoked', 'cancelled'):
                     rec._wb_unsubscribe_from_mailing_list()
         return result
+
+    @api.model
+    def _check_verify_token_write(self, vals_list, on_create=False):
+        """Only superuser code may set verify_token explicitly.
+
+        readonly=True only affects the UI; create/write via RPC would still
+        accept the field. A chosen or reused token would weaken the
+        verification link, so it is server-generated only. On create a
+        falsy value is tolerated, it is replaced by a generated token.
+        """
+        if self.env.su:
+            return
+        for vals in vals_list:
+            if 'verify_token' not in vals:
+                continue
+            if on_create and not vals['verify_token']:
+                continue
+            raise AccessError(_(
+                "Das Prüf-Token wird automatisch vergeben und kann nicht gesetzt werden."))
+
+    @api.model
+    def _generate_verify_token(self):
+        """Return a new random token not used by any license yet.
+
+        secrets.choice draws from the OS CSPRNG. A collision is practically
+        impossible at ~99 bit; the lookup plus the unique index guard anyway.
+        """
+        # sudo: Eindeutigkeit muss über alle Lizenzen geprüft werden, auch
+        # solche, die der aufrufende Nutzer nicht sehen darf. Es wird nur
+        # gezählt, nichts ausgegeben.
+        Keys = self.sudo().with_context(active_test=False)
+        for _attempt in range(VERIFY_TOKEN_MAX_ATTEMPTS):
+            token = ''.join(
+                secrets.choice(VERIFY_TOKEN_ALPHABET) for _i in range(VERIFY_TOKEN_LENGTH))
+            if not Keys.search_count([('verify_token', '=', token)], limit=1):
+                return token
+        raise UserError(_("Prüf-Token konnte nicht erzeugt werden. Bitte erneut versuchen."))
+
+    def _ensure_verify_token(self):
+        """Assign a verify_token to records that have none (legacy data)."""
+        for rec in self:
+            if not rec.verify_token:
+                # sudo: das Feld ist für Nicht-Superuser gesperrt
+                # (_check_verify_token_write); gesetzt wird nur ein serverseitig
+                # erzeugter Zufallswert, der Aufrufer hat bereits Zugriff auf rec.
+                rec.sudo().verify_token = self._generate_verify_token()
+
+    def _get_verify_token_display(self):
+        """Token in groups of four for the certificate."""
+        self.ensure_one()
+        return format_verify_token(self.verify_token)
 
     def _wb_subscribe_to_mailing_list(self):
         """Subscribed den Lizenznehmer in die Produkt-Mailingliste.
@@ -1278,15 +1378,17 @@ class WbLicenseKey(models.Model):
     def _get_verify_url(self):
         """Öffentliche Verifikations-URL für QR-Code auf dem Zertifikat.
 
-        Enthält die Zertifikat-Nr., nicht den Lizenzschlüssel (Audit
-        12/2026): Zertifikate werden weitergegeben, der Key identifiziert
-        die Lizenz bei /api/license/check. Ohne Nummer bleibt der Pfad leer;
-        das Zertifikat zeigt dann ohnehin den Hinweis „Nummer fehlt“.
+        Enthält das zufällige Prüf-Token, weder den Lizenzschlüssel noch
+        die Zertifikat-Nr. (Audit 12/2026): Zertifikate werden
+        weitergegeben, der Key identifiziert die Lizenz bei
+        /api/license/check, und fortlaufende Nummern ließen sich
+        durchzählen. Ohne Token bleibt der Pfad leer; das Token wird beim
+        Anlegen und spätestens in action_generate_certificate_pdf vergeben.
         """
         self.ensure_one()
         base = self.env['ir.config_parameter'].sudo().get_param(
             'web.base.url') or 'https://my.wissen-beratung.de'
-        return f"{base.rstrip('/')}/license/verify/{self.certificate_number or ''}"
+        return f"{base.rstrip('/')}/license/verify/{self.verify_token or ''}"
 
     def action_generate_certificate_pdf(self):
         """Erzeugt Zertifikat-PDF und hängt es als ir.attachment an.
@@ -1296,6 +1398,7 @@ class WbLicenseKey(models.Model):
         """
         self.ensure_one()
         self._ensure_certificate_number()
+        self._ensure_verify_token()
         report = self.env.ref('wb_subscription.action_report_license_certificate')
         pdf_content, _mime = report._render_qweb_pdf(
             report.report_name, res_ids=self.ids,

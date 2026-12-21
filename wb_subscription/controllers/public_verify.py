@@ -1,9 +1,11 @@
 """Öffentliche Lizenz-Verifikations-Page.
 
 Ziel der QR-Codes auf den Zertifikaten. Anyone kann hier prüfen ob
-eine Lizenz gültig ist. Gesucht wird nach Zertifikat-Nr. (seit Audit
-12/2026 im QR-Code) und, für vorher gedruckte Zertifikate, nach dem
-Lizenzschlüssel. Die Antwort nennt den Lizenzschlüssel nie.
+eine Lizenz gültig ist. Gesucht wird nach dem zufälligen Prüf-Token
+(seit Audit 12/2026 im QR-Code) und, für vorher gedruckte Zertifikate,
+nach dem Lizenzschlüssel. Die fortlaufende Zertifikat-Nr. ist bewusst
+kein Suchschlüssel (sonst ließen sich Lizenzen durchzählen). Die Antwort
+nennt den Lizenzschlüssel nie.
 
 Sicherheits-Eigenschaften:
 - reCAPTCHA v3 gegen Bot-Scraping (DECISION #43)
@@ -19,6 +21,8 @@ import requests
 
 from odoo import http, _
 from odoo.http import request
+
+from ..models.wb_license_key import normalize_verify_token
 
 _logger = logging.getLogger(__name__)
 
@@ -142,15 +146,26 @@ def _build_verify_data(license):
     }
 
 
-def _find_license(token):
-    """Lizenz zur Zertifikat-Nr. oder (alte Zertifikate) zum Schlüssel."""
-    token = (token or '').strip()
-    if not token:
-        return request.env['wb.license.key'].sudo().browse()
+def _find_license(value):
+    """Lizenz zum Prüf-Token oder (alte Zertifikate) zum Lizenzschlüssel.
+
+    Das Token wird tolerant normalisiert (Groß/Klein, Bindestriche,
+    Leerzeichen). Die Zertifikat-Nr. wird absichtlich nicht gesucht;
+    sie landet wie jede unbekannte Eingabe in derselben "nicht bekannt"-
+    Antwort.
+    """
     # sudo: öffentliche Route ohne Login; ausgegeben wird nur das
     # reduzierte Dict aus _build_verify_data.
-    return request.env['wb.license.key'].sudo().search(
-        ['|', ('certificate_number', '=', token), ('name', '=', token)], limit=1)
+    Keys = request.env['wb.license.key'].sudo()
+    raw = (value or '').strip()
+    if not raw:
+        return Keys.browse()
+    token = normalize_verify_token(raw)
+    if token:
+        license = Keys.search([('verify_token', '=', token)], limit=1)
+        if license:
+            return license
+    return Keys.search([('name', '=', raw)], limit=1)
 
 
 class PublicVerifyController(http.Controller):

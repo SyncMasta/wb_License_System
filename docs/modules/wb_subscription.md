@@ -543,7 +543,7 @@ Cron `_cron_cleanup_rate_limits` (stündlich) löscht alle Einträge mit `window
 | `/activate/<ticket>` | GET HTML | public | - | Ticket-Landing-Page |
 | `/activate/<ticket>/send-otp` | POST JSON | public | - | OTP anfordern |
 | `/activate/<ticket>/verify-otp` | POST JSON | public | - | OTP verifizieren + Code anzeigen |
-| `/license/verify/<key>` | GET HTML | public | - | Öffentliche Verify-Page (mit reCAPTCHA) |
+| `/license/verify/<token>` | GET HTML | public | - | Öffentliche Verify-Page (mit reCAPTCHA); `<token>` = Prüf-Token aus dem QR-Code oder (alte Zertifikate) Lizenzschlüssel, nicht die Zertifikat-Nr. (seit 19.0.2.18.3) |
 
 ### Detaillierte Request/Response-Specs
 
