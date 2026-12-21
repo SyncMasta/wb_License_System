@@ -1277,15 +1277,15 @@ class WbLicenseKey(models.Model):
     def _get_verify_url(self):
         """Öffentliche Verifikations-URL für QR-Code auf dem Zertifikat.
 
-        Route wird in Sprint 7 angelegt. Für jetzt: URL existiert als
-        Ziel auf dem Zertifikat, rendert aber noch 404. Das ist OK,
-        weil das Zertifikat vor Ausrollen von Sprint 7 nicht extern
-        gebraucht wird.
+        Enthält die Zertifikat-Nr., nicht den Lizenzschlüssel (Audit
+        12/2026): Zertifikate werden weitergegeben, der Key identifiziert
+        die Lizenz bei /api/license/check. Ohne Nummer bleibt der Pfad leer;
+        das Zertifikat zeigt dann ohnehin den Hinweis „Nummer fehlt“.
         """
         self.ensure_one()
         base = self.env['ir.config_parameter'].sudo().get_param(
             'web.base.url') or 'https://my.wissen-beratung.de'
-        return f"{base.rstrip('/')}/license/verify/{self.name}"
+        return f"{base.rstrip('/')}/license/verify/{self.certificate_number or ''}"
 
     def action_generate_certificate_pdf(self):
         """Erzeugt Zertifikat-PDF und hängt es als ir.attachment an.

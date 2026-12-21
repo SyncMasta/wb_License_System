@@ -72,14 +72,16 @@
                         </dl>
                     </section>
 
+                    <!-- Kein Lizenzschluessel auf dem Zertifikat (Audit 12/2026):
+                         Zertifikate werden weitergegeben, der Key identifiziert
+                         die Lizenz bei /api/license/check. -->
                     <section class="wb_cert_key_section">
                         <div class="wb_cert_key_label">Lizenzschlüssel</div>
-                        <div class="wb_cert_key_box">
-                            <code t-out="o.name"/>
-                        </div>
                         <div class="wb_cert_key_note">
-                            Der Aktivierungs-Code wurde Ihnen separat über den
-                            Portal-Download zugestellt. Er wird niemals per E-Mail versendet.
+                            Der Lizenzschlüssel steht aus Sicherheitsgründen nicht auf
+                            diesem Zertifikat. Sie haben ihn per E-Mail erhalten. Der
+                            Aktivierungs-Code wurde Ihnen separat über den Portal-Download
+                            zugestellt. Er wird niemals per E-Mail versendet.
                         </div>
                     </section>
 

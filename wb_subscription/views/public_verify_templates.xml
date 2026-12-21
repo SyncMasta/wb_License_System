@@ -5,7 +5,7 @@
         <t t-call="wb_subscription.portal_layout_minimal">
             <h1>Lizenz-Verifikation</h1>
             <p>
-                Wir prüfen den Lizenzschlüssel <code t-out="key"/>.
+                Wir prüfen <code t-out="key"/>.
             </p>
             <div id="wb_verify_loading" class="wb_portal_meta">
                 Bitte warten — Verifikation läuft …
@@ -58,7 +58,7 @@
                                     } else if (result.error === 'TOO_MANY_REQUESTS') {
                                         showError('Zu viele Anfragen. Bitte später erneut versuchen.');
                                     } else if (result.error === 'KEY_NOT_FOUND') {
-                                        showError('Lizenzschlüssel nicht bekannt.');
+                                        showError('Zertifikat nicht bekannt.');
                                     } else if (result.status === 'ok') {
                                         showResult(result.data);
                                     } else {
@@ -90,7 +90,6 @@
     <template id="public_verify_result" name="Public Verify Result (Direct, ohne Captcha)">
         <t t-call="wb_subscription.portal_layout_minimal">
             <h1>Lizenz-Verifikation</h1>
-            <p>Lizenzschlüssel: <code t-out="key"/></p>
             <p t-if="is_valid">
                 Status:
                 <span style="color:#27ae60;font-weight:bold">✓ Gültig</span>
@@ -118,11 +117,11 @@
         <t t-call="wb_subscription.portal_layout_minimal">
             <h1>Lizenz nicht gefunden</h1>
             <div class="wb_portal_error">
-                Der Lizenzschlüssel <code t-out="key"/> ist uns nicht bekannt.
+                Die Zertifikat-Nr. bzw. der Lizenzschlüssel <code t-out="key"/> ist uns nicht bekannt.
             </div>
             <p>
-                Wenn Sie diesen Schlüssel von einer Lieferantenrechnung oder einem
-                Zertifikat haben, prüfen Sie bitte die Schreibweise (Bindestriche,
+                Wenn Sie die Angabe von einem Zertifikat oder einer Lieferantenrechnung
+                haben, prüfen Sie bitte die Schreibweise (Bindestriche,
                 Groß-/Kleinschreibung). Bei Fragen: support@wissen-beratung.de
             </p>
         </t>

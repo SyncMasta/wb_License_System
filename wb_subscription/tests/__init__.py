@@ -26,3 +26,4 @@ from . import test_constraints_odoo19
 from . import test_invoice_policy
 from . import test_subscription_period_payment
 from . import test_rpc_exposure
+from . import test_certificate_no_key

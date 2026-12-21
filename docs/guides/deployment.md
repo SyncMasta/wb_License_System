@@ -589,7 +589,7 @@ In Odoo: **WB Lizenzen → Lizenz-Produkte → Erstellen**
    OTP anfordern, OTP eingeben, Code wird angezeigt.
 
 4. **Public-Verify testen:**
-   `https://my.wissen-beratung.de/license/verify/<key>` —
+   `https://my.wissen-beratung.de/license/verify/<zertifikat-nr>` —
    sollte mit reCAPTCHA-Challenge laden, dann Lizenz-Daten zeigen.
 
 5. **Tests laufen lassen:**

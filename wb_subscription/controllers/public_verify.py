@@ -1,7 +1,9 @@
 """Öffentliche Lizenz-Verifikations-Page.
 
 Ziel der QR-Codes auf den Zertifikaten. Anyone kann hier prüfen ob
-ein Lizenzschlüssel gültig ist.
+eine Lizenz gültig ist. Gesucht wird nach Zertifikat-Nr. (seit Audit
+12/2026 im QR-Code) und, für vorher gedruckte Zertifikate, nach dem
+Lizenzschlüssel. Die Antwort nennt den Lizenzschlüssel nie.
 
 Sicherheits-Eigenschaften:
 - reCAPTCHA v3 gegen Bot-Scraping (DECISION #43)
@@ -124,11 +126,11 @@ def _anonymize_partner_name(name):
 def _build_verify_data(license):
     """Baut das öffentlich angezeigte Verifikations-Dict.
 
-    NIEMALS bound_domain, bound_db_uuid, partner.email, partner.vat,
-    activation_*, oder full partner_name aufnehmen.
+    NIEMALS den Lizenzschlüssel, bound_domain, bound_db_uuid,
+    partner.email, partner.vat, activation_*, oder full partner_name
+    aufnehmen.
     """
     return {
-        'key': license.name,
         'state': license.state,
         'state_label': dict(license._fields['state'].selection).get(license.state, license.state),
         'product_name': license.product_id.name,
@@ -138,6 +140,17 @@ def _build_verify_data(license):
         'is_valid': license.state in ('active', 'grace', 'trial'),
         'certificate_number': license.certificate_number or None,
     }
+
+
+def _find_license(token):
+    """Lizenz zur Zertifikat-Nr. oder (alte Zertifikate) zum Schlüssel."""
+    token = (token or '').strip()
+    if not token:
+        return request.env['wb.license.key'].sudo().browse()
+    # sudo: öffentliche Route ohne Login; ausgegeben wird nur das
+    # reduzierte Dict aus _build_verify_data.
+    return request.env['wb.license.key'].sudo().search(
+        ['|', ('certificate_number', '=', token), ('name', '=', token)], limit=1)
 
 
 class PublicVerifyController(http.Controller):
@@ -160,8 +173,7 @@ class PublicVerifyController(http.Controller):
                 {'key': key},
             )
 
-        license = request.env['wb.license.key'].sudo().search(
-            [('name', '=', key)], limit=1)
+        license = _find_license(key)
         if not license:
             return request.render(
                 'wb_subscription.public_verify_not_found',
@@ -201,8 +213,7 @@ class PublicVerifyController(http.Controller):
             if not valid or score < RECAPTCHA_MIN_SCORE:
                 return {'error': 'CAPTCHA_FAILED', 'score': score}
 
-        license = request.env['wb.license.key'].sudo().search(
-            [('name', '=', key)], limit=1)
+        license = _find_license(key)
         if not license:
             return {'error': 'KEY_NOT_FOUND'}
 

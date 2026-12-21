@@ -664,7 +664,9 @@ def activate(self, **kw):
 
 ### 6.5 `GET /license/verify/<key>`
 
-(unverändert — zeigt nur Public Key-Info)
+Seit 19.0.2.18.2 (Audit 12/2026): `<key>` ist die Zertifikat-Nr. (so im QR-Code);
+der Lizenzschlüssel wird für vorher gedruckte Zertifikate weiter angenommen. Die
+Antwort nennt den Lizenzschlüssel nicht.
 
 ---
 
@@ -675,6 +677,11 @@ def activate(self, **kw):
 **Wichtig v1.1:** Das Zertifikat zeigt **NUR den Public Key**, NICHT den
 Activation-Code! Der Code ist ein Geheimnis und wird ausschließlich in
 der Aktivierungs-Email verschickt.
+
+**Seit 19.0.2.18.2 (Audit 12/2026):** Auch der Public Key steht nicht mehr auf
+dem Zertifikat und nicht im QR-Code, nur die Zertifikat-Nr. Zertifikate werden
+weitergegeben, der Key identifiziert die Lizenz bei `/api/license/check`. Die
+Skizze unten zeigt den alten Stand.
 
 ```
 ╔═══════════════════════════════════════════════════════════╗
