@@ -9,6 +9,11 @@
                         Zertifikat-Nummer fehlt. Bitte erst über den Button "PDF generieren" die Nummer vergeben.
                     </div>
                 </t>
+                <t t-elif="not o.verify_token" t-call="web.internal_layout">
+                    <div class="alert alert-danger">
+                        Prüf-Token fehlt, der QR-Code führt ins Leere. Bitte über den Button "PDF generieren" erzeugen.
+                    </div>
+                </t>
                 <div class="wb_cert_page">
 
                     <header class="wb_cert_header">

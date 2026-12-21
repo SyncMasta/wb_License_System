@@ -13,9 +13,12 @@ import importlib.util
 from datetime import timedelta
 from pathlib import Path
 
+import psycopg2
+
 from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import HttpCase, new_test_user, tagged
+from odoo.tools import mute_logger
 
 from ..models.wb_license_key import (
     VERIFY_TOKEN_ALPHABET,
@@ -102,9 +105,17 @@ class TestCertificateNoKey(HttpCase):
         self.assertTrue(all(tokens))
         self.assertEqual(len(set(tokens)), len(tokens))
 
-    def test_token_not_copied(self):
-        # Kopien bekommen in create() ein eigenes Token.
-        self.assertFalse(self.license._fields['verify_token'].copy)
+    def test_copy_gets_new_token(self):
+        dup = self.license.copy()
+        self.assertTrue(dup.verify_token)
+        self.assertNotEqual(dup.verify_token, self.license.verify_token)
+
+    def test_unique_index_rejects_duplicate(self):
+        other = self._create_license()
+        with mute_logger('odoo.sql_db'), self.assertRaises(psycopg2.IntegrityError), \
+                self.env.cr.savepoint():
+            other.verify_token = self.license.verify_token  # Superuser
+            other.flush_recordset(['verify_token'])
 
     # ------------------------------------------------ Migration / lazy
 
@@ -119,9 +130,10 @@ class TestCertificateNoKey(HttpCase):
 
     def test_certificate_pdf_assigns_missing_token(self):
         legacy = self._create_license()
-        legacy.verify_token = False
-        legacy.with_user(self.manager)._ensure_verify_token()
-        self.assertTrue(legacy.verify_token)
+        legacy.verify_token = False  # Superuser
+        # Im Testmodus rendert _render_qweb_pdf HTML, wkhtmltopdf ist nicht nötig.
+        legacy.with_user(self.manager).action_generate_certificate_pdf()
+        self.assertRegex(legacy.verify_token, r'^[%s]{20}$' % VERIFY_TOKEN_ALPHABET)
 
     # ------------------------------------------------ Schreibschutz
 
@@ -132,6 +144,9 @@ class TestCertificateNoKey(HttpCase):
             as_manager.write({'verify_token': 'A' * VERIFY_TOKEN_LENGTH})
         with self.assertRaises(AccessError):
             as_manager.write({'verify_token': False})
+        # Kontrolle: andere Felder bleiben für Verwalter schreibbar.
+        as_manager.write({'internal_note': 'Prüfung'})
+        self.assertEqual(self.license.internal_note, 'Prüfung')
 
     def test_manager_cannot_create_with_token(self):
         with self.assertRaises(AccessError):
