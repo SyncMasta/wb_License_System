@@ -45,6 +45,7 @@ PRIVATE_METHODS = {
     'wb.license.event': ('log_event',),
     'wb.license.activation_request': ('find_replay', 'record_result'),
     'wb.license.install': ('announce', 'submit_lead', 'mark_converted'),
+    'wb.license.key': ('resolve_instance',),
 }
 
 

@@ -648,9 +648,10 @@ class WbLicenseKey(models.Model):
     def action_arm_auto_bind(self):
         """Armiert die Lizenz fuer /api/license/lookup-Auto-Bind.
 
-        Default-Frist: 1 h (AUTO_BIND_DEFAULT_HOURS). Wenn der Kunde in dem Fenster ein passendes
-        Produkt-Modul installiert, wird die Lizenz vom Server selbst an
-        seine db_uuid gebunden — kein manueller Activate-Wizard noetig.
+        Default-Frist: 1 h (AUTO_BIND_DEFAULT_HOURS). Wenn der Kunde in dem
+        Fenster ein passendes Produkt-Modul installiert, wird die Lizenz vom
+        Server selbst an seine db_uuid gebunden — kein manueller
+        Activate-Wizard noetig.
 
         Voraussetzung: pre_assigned_domain ODER pre_assigned_email gesetzt
         (sonst gibt es keinen Match-Kriterium und Lookup matcht sowieso nie).
@@ -1430,6 +1431,9 @@ class WbLicenseKey(models.Model):
             return True
         return self._normalize_domain(domain) == self._normalize_domain(self.bound_domain)
 
+    # Privat (Audit 12/2026): legt per sudo Instanzen an und vergibt Eval,
+    # Kulanz und DEV-Lizenzen; nur der Check-Controller ruft das auf.
+    @api.private
     def resolve_instance(self, domain, db_uuid, is_neutralized, readonly=False):
         """Prueft beim Check, ob der Ping von der gebundenen Instanz kommt.
 
