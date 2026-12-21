@@ -66,6 +66,7 @@ class WbLicenseActivationRequest(models.Model):
              "zurückging. Wird auf Replay 1:1 wieder rausgegeben.",
     )
 
+    @api.private
     @api.model
     def find_replay(self, request_id, key, domain, db_uuid):
         """Sucht passenden Dedup-Eintrag.
@@ -76,7 +77,12 @@ class WbLicenseActivationRequest(models.Model):
             mit normaler Activation-Logik fort.
         """
         if request_id:
-            existing = self.sudo().search([('request_id', '=', request_id)], limit=1)
+            # An den Key gebunden: eine fremde request_id liefert kein
+            # zwischengespeichertes Ergebnis eines anderen Schluessels.
+            existing = self.sudo().search([
+                ('request_id', '=', request_id),
+                ('key', '=', key),
+            ], limit=1)
             if existing:
                 _logger.info(
                     "[wb_subscription] Replay erkannt via request_id=%s "
@@ -106,6 +112,7 @@ class WbLicenseActivationRequest(models.Model):
             return self._payload_or_default(existing)
         return None
 
+    @api.private
     @api.model
     def record_result(self, request_id, key, domain, db_uuid, payload):
         """Schreibt Resultat einer Activation in den Dedup-Store.

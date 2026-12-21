@@ -604,8 +604,8 @@ def activate(self, **kw):
     # 3. Bereits aktiviert?
     if license.activated_at:
         log_event(license, 'activation_failed', reason='already_activated')
-        return json({'error': 'ALREADY_ACTIVATED',
-                     'bound_to': license.bound_domain}, 409)
+        # keine gebundene Domain zurueckgeben (Audit 12/2026)
+        return json({'error': 'ALREADY_ACTIVATED'}, 409)
 
     # 4. Code abgelaufen?
     if license.activation_expires_at and \

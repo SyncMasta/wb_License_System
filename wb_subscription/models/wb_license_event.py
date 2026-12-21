@@ -199,6 +199,7 @@ class WbLicenseEvent(models.Model):
                     "[wb_subscription] Ping-Loeschung fehlgeschlagen, "
                     "naechster Lauf versucht es erneut: %s", exc)
 
+    @api.private
     @api.model
     def log_event(self, license, event_type, **kwargs):
         """Komfort-Methode um Events zu loggen.

@@ -12,6 +12,7 @@ Sicherheits-Kritisch:
 import base64
 import hashlib
 import hmac as py_hmac
+import html
 import logging
 from datetime import timedelta
 
@@ -970,8 +971,10 @@ class WbLicenseKey(models.Model):
                 ip_address=ip, user_agent=user_agent, domain=domain, db_uuid=db_uuid,
                 details={'reason': 'already_activated'},
             )
-            return {'status': 'error', 'error': 'ALREADY_ACTIVATED',
-                    'bound_to': self.bound_domain}
+            # Keine gebundene Domain zurueckgeben: der Code laesst sich nach
+            # der Aktivierung nicht mehr pruefen (activation_hash geleert),
+            # wer nur den Key kennt, soll die Kundendomain nicht erfahren.
+            return {'status': 'error', 'error': 'ALREADY_ACTIVATED'}
 
         if self.activation_expires_at and self.activation_expires_at < fields.Datetime.now():
             self.env['wb.license.event'].log_event(
@@ -1696,7 +1699,12 @@ class WbLicenseKey(models.Model):
         (kein Fehler, nur Log-Warning).
         """
         self.ensure_one()
-        message = message_template.format(**format_kwargs)
+        # Telegram rendert parse_mode=HTML: Werte (Firmennamen, Domains aus
+        # /check, Trial-Formular) escapen, die Vorlage selbst bleibt unveraendert.
+        message = message_template.format(**{
+            name: html.escape(str(value), quote=False)
+            for name, value in format_kwargs.items()
+        })
         notifier = self.env['wb.telegram.notifier']
         log = self.env['wb.notification.log'].sudo().create({
             'name': 'Telegram-Alert',
