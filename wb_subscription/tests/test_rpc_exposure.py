@@ -44,7 +44,7 @@ PRIVATE_METHODS = {
     ),
     'wb.license.event': ('log_event',),
     'wb.license.activation_request': ('find_replay', 'record_result'),
-    'wb.license.install': ('announce', 'submit_lead'),
+    'wb.license.install': ('announce', 'submit_lead', 'mark_converted'),
 }
 
 
@@ -158,6 +158,44 @@ class TestRpcExposure(TransactionCase):
                 domain='kunde.example.com', db_uuid='uuid-1'),
             {'status': 'ok', 'bound_domain': 'kunde.example.com'})
 
+    # ------------------------------------------------ API-Secret
+
+    def _license(self):
+        return self.env['wb.license.key'].create({
+            'product_id': self.product_template.product_variant_id.id,
+            'partner_id': self.partner.id,
+            'state': 'active',
+            'valid_from': fields.Date.today(),
+            'valid_to': fields.Date.today() + timedelta(days=365),
+        })
+
+    def test_api_secret_buttons_need_manager(self):
+        license = self._license()
+        license.action_generate_api_secret()
+        hint = license.api_secret_hint
+        self.assertTrue(hint)
+        user = new_test_user(
+            self.env, login='wb_audit_lizenz_user',
+            groups='base.group_user,wb_subscription.group_wb_subscription_user')
+        as_user = license.with_user(user)
+        with self.assertRaises(AccessError):
+            as_user.action_generate_api_secret()
+        with self.assertRaises(AccessError):
+            as_user.action_revoke_api_secret()
+        self.assertEqual(license.api_secret_hint, hint)
+
+    def test_api_secret_buttons_work_for_manager(self):
+        license = self._license()
+        manager = new_test_user(
+            self.env, login='wb_audit_lizenz_manager',
+            groups='base.group_user,wb_subscription.group_wb_subscription_manager')
+        as_manager = license.with_user(manager)
+        action = as_manager.action_generate_api_secret()
+        self.assertEqual(action['tag'], 'display_notification')
+        self.assertTrue(license.api_secret_hint)
+        self.assertTrue(as_manager.action_revoke_api_secret())
+        self.assertFalse(license.api_secret_hint)
+
     # ------------------------------------------------ Telegram
 
     def _own_notifier(self):
@@ -182,6 +220,8 @@ class TestRpcExposure(TransactionCase):
         output = '\n'.join(logs.output)
         self.assertNotIn(token, output)
         self.assertIn('***', output)
+        # kein Traceback: dessen letzte Zeile enthielte den Rohtext
+        self.assertTrue(all(r.exc_info is None for r in logs.records))
 
     def test_telegram_values_html_escaped(self):
         license = self.env['wb.license.key'].create({

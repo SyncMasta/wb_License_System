@@ -20,6 +20,7 @@ wird danach mit `del` verworfen. In der DB steht nur der bcrypt-Hash + der
 Fernet-encrypted Code im Ticket (siehe DECISION #48).
 """
 
+import html
 import logging
 from datetime import date, timedelta
 
@@ -395,7 +396,8 @@ class SaleOrder(models.Model):
                         "[wb_subscription] DEV-Zeile auf Order %s ohne Instanz — "
                         "keine DEV-Lizenz erzeugt.", self.name)
                     self.env['wb.telegram.notifier'].send_message(
-                        f"⚠️ DEV-Zeile auf {self.name} ohne Instanz bezahlt. "
+                        f"⚠️ DEV-Zeile auf {html.escape(self.name, quote=False)} "
+                        "ohne Instanz bezahlt. "
                         "Bitte DEV-Lizenz von Hand zuordnen.")
                     continue
                 instance._issue_dev_license(self, valid_to=period_end, valid_from=period_start)

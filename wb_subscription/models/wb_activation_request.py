@@ -117,8 +117,9 @@ class WbLicenseActivationRequest(models.Model):
     def record_result(self, request_id, key, domain, db_uuid, payload):
         """Schreibt Resultat einer Activation in den Dedup-Store.
 
-        Bei vorhandenem request_id: ein Insert pro UUID4 (DB-Constraint
-        erzwingt das, bei Race ignorieren).
+        Ein Insert pro Aufruf. Es gibt keinen DB-Constraint auf request_id;
+        bei Doppelaufruf entstehen zwei Zeilen, find_replay nimmt die erste
+        mit passender (request_id, key)-Kombination.
         """
         try:
             payload_json = json.dumps(payload, default=str, ensure_ascii=False)

@@ -502,6 +502,7 @@ class WbLicenseInstall(models.Model):
         self.sudo().write({'crm_lead_id': lead.id})
         return lead
 
+    @api.private
     def mark_converted(self, license):
         """Setzt State auf 'converted' und verknüpft die erzeugte Lizenz.
 

@@ -29,6 +29,7 @@ Hinweis bei Rückabwicklung.
    einmal je Ereignis (``wb_reversal_notified``).
 """
 
+import html
 import logging
 
 from odoo import _, api, fields, models
@@ -232,7 +233,9 @@ class AccountMove(models.Model):
             note=text,
             user_id=self._wb_admin_user().id,
         )
-        self.env['wb.telegram.notifier'].sudo().send_message("⚠️ " + text)
+        # parse_mode=HTML: Belegnamen escapen
+        self.env['wb.telegram.notifier'].sudo().send_message(
+            "⚠️ " + html.escape(text, quote=False))
 
     def _wb_affected_license_keys(self):
         """License keys a reversed invoice/refund refers to."""
@@ -280,7 +283,9 @@ class AccountMove(models.Model):
                 )
             self.env['wb.telegram.notifier'].sudo().send_message(
                 "⚠️ Rückabwicklung: %s Betroffene Lizenzen: %s. Nichts automatisch "
-                "geändert, bitte prüfen." % (text, ', '.join(keys.mapped('name'))))
+                "geändert, bitte prüfen." % (
+                    html.escape(text, quote=False),
+                    html.escape(', '.join(keys.mapped('name')), quote=False)))
             # sudo: Marker-Feld ist readonly (siehe _wb_trigger_license_issuance)
             move.sudo().write({'wb_reversal_notified': True})
             _logger.info(

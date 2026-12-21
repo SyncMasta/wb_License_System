@@ -1335,6 +1335,10 @@ class WbLicenseKey(models.Model):
         Mail — dieselbe Regel wie beim Activation-Code.
         """
         self.ensure_one()
+        # Der Button ist nur im View auf Manager beschraenkt, per call_button
+        # erreicht ihn jeder mit Leserecht. Schreibrecht (Manager) pruefen,
+        # bevor per sudo geschrieben und der Klartext zurueckgegeben wird.
+        self.check_access('write')
         gen = self.env['wb.key.generator'].sudo()
         secret = gen.generate_api_secret()
         # Vor dem Schreiben merken — danach ist api_secret_issued_at immer
@@ -1366,6 +1370,8 @@ class WbLicenseKey(models.Model):
     def action_revoke_api_secret(self):
         """Entfernt das Secret. Signierte Requests dieses Keys scheitern danach."""
         self.ensure_one()
+        # wie action_generate_api_secret: Schreibrecht vor dem sudo-Write
+        self.check_access('write')
         if not self.api_secret_hint:
             return False
         self.sudo().write({
