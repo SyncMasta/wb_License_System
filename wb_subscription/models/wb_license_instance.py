@@ -87,9 +87,12 @@ class WbLicenseInstance(models.Model):
     )
 
     @api.model
-    def _resolve(self, license, domain, db_uuid, is_neutralized):
+    def _resolve(self, license, domain, db_uuid, is_neutralized, readonly=False):
         """Bewertet eine fremde Instanz und gibt den Status-Payload zurueck.
 
+        :param readonly: nur lesen (unsignierter Check). Unbekannte Instanzen
+            gelten dann als gesperrt; Eval, Kulanz und freie DEV-Lizenz
+            werden nicht neu vergeben, nichts wird geschrieben.
         :return: dict mit ``status`` und ``until`` (date oder None)
         """
         now = fields.Datetime.now()
@@ -98,21 +101,26 @@ class WbLicenseInstance(models.Model):
             ('license_id', '=', license.id),
             ('db_uuid', '=', db_uuid),
         ], limit=1)
-        if not inst:
-            inst = self.sudo().create({
-                'license_id': license.id,
-                'db_uuid': db_uuid,
-                'domain': domain,
+        if readonly:
+            if not inst:
+                return {'status': 'mismatch', 'until': None}
+        else:
+            if not inst:
+                inst = self.sudo().create({
+                    'license_id': license.id,
+                    'db_uuid': db_uuid,
+                    'domain': domain,
+                })
+            inst.write({
+                'domain': domain or inst.domain,
+                'is_neutralized': is_neutralized,
+                'last_seen_at': now,
             })
-        inst.write({
-            'domain': domain or inst.domain,
-            'is_neutralized': is_neutralized,
-            'last_seen_at': now,
-        })
 
         same_db = db_uuid == license.bound_db_uuid
-        status, until = inst._classify(license, same_db, is_neutralized, today)
-        if inst.status != status:
+        status, until = inst._classify(
+            license, same_db, is_neutralized, today, readonly=readonly)
+        if not readonly and inst.status != status:
             inst.status = status
         result = {'status': status, 'until': until}
         if status == 'production':
@@ -122,7 +130,10 @@ class WbLicenseInstance(models.Model):
             result['max_users'] = prod.max_users
         return result
 
-    def _classify(self, license, same_db, is_neutralized, today):
+    def _classify(self, license, same_db, is_neutralized, today, readonly=False):
+        """Status der Instanz. Mit ``readonly`` ohne Nebenwirkungen: was
+        noch nicht vergeben ist (Eval, Kulanz, DEV-Lizenz), gibt es dann
+        nicht — Ergebnis ``mismatch``."""
         self.ensure_one()
         dev = self.dev_license_id
         if dev and not same_db:
@@ -136,10 +147,12 @@ class WbLicenseInstance(models.Model):
                 return 'dev', dev.valid_to
 
         if is_neutralized and not same_db:
-            claimed = self._claim_free_dev_license(license)
+            claimed = not readonly and self._claim_free_dev_license(license)
             if claimed:
                 return 'dev', claimed.valid_to
             if not self.eval_until:
+                if readonly:
+                    return 'mismatch', None
                 running = self.search_count([
                     ('license_id', '=', license.id),
                     ('eval_until', '>=', today),
@@ -154,6 +167,8 @@ class WbLicenseInstance(models.Model):
             return 'eval_expired', None
 
         if not self.mismatch_until:
+            if readonly:
+                return 'mismatch', None
             self.mismatch_until = today + timedelta(days=MISMATCH_GRACE_DAYS)
             license._log_instance_event('instance_mismatch', self)
             license._send_telegram(

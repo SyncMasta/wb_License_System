@@ -44,7 +44,7 @@
                     <button name="action_arm_auto_bind" string="Auto-Bind aktivieren"
                             type="object" class="btn-secondary"
                             invisible="auto_bind_armed or state in ('revoked', 'cancelled', 'expired') or activated_at"
-                            confirm="Auto-Bind fuer 24h aktivieren? Die naechste Lookup-Anfrage mit passender Domain/Email wird die Lizenz automatisch binden."/>
+                            confirm="Auto-Bind fuer 1 Stunde aktivieren? Die naechste Lookup-Anfrage mit passender Domain/Email wird die Lizenz automatisch binden."/>
                     <button name="action_disarm_auto_bind" string="Auto-Bind zuruecksetzen"
                             type="object" class="btn-secondary"
                             invisible="not auto_bind_armed"/>
@@ -223,6 +223,7 @@
                         <page string="Zertifikate" name="certificates">
                             <group>
                                 <field name="certificate_number" readonly="1"/>
+                                <field name="verify_token" readonly="1"/>
                                 <field name="issue_date" readonly="1"/>
                                 <field name="certificate_count" readonly="1"/>
                             </group>

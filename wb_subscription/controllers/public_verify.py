@@ -1,7 +1,11 @@
 """Öffentliche Lizenz-Verifikations-Page.
 
 Ziel der QR-Codes auf den Zertifikaten. Anyone kann hier prüfen ob
-ein Lizenzschlüssel gültig ist.
+eine Lizenz gültig ist. Gesucht wird nach dem zufälligen Prüf-Token
+(seit Audit 12/2026 im QR-Code) und, für vorher gedruckte Zertifikate,
+nach dem Lizenzschlüssel. Die fortlaufende Zertifikat-Nr. ist bewusst
+kein Suchschlüssel (sonst ließen sich Lizenzen durchzählen). Die Antwort
+nennt den Lizenzschlüssel nie.
 
 Sicherheits-Eigenschaften:
 - reCAPTCHA v3 gegen Bot-Scraping (DECISION #43)
@@ -17,6 +21,8 @@ import requests
 
 from odoo import http, _
 from odoo.http import request
+
+from ..models.wb_license_key import normalize_verify_token
 
 _logger = logging.getLogger(__name__)
 
@@ -124,11 +130,11 @@ def _anonymize_partner_name(name):
 def _build_verify_data(license):
     """Baut das öffentlich angezeigte Verifikations-Dict.
 
-    NIEMALS bound_domain, bound_db_uuid, partner.email, partner.vat,
-    activation_*, oder full partner_name aufnehmen.
+    NIEMALS den Lizenzschlüssel, bound_domain, bound_db_uuid,
+    partner.email, partner.vat, activation_*, oder full partner_name
+    aufnehmen.
     """
     return {
-        'key': license.name,
         'state': license.state,
         'state_label': dict(license._fields['state'].selection).get(license.state, license.state),
         'product_name': license.product_id.name,
@@ -138,6 +144,28 @@ def _build_verify_data(license):
         'is_valid': license.state in ('active', 'grace', 'trial'),
         'certificate_number': license.certificate_number or None,
     }
+
+
+def _find_license(value):
+    """Lizenz zum Prüf-Token oder (alte Zertifikate) zum Lizenzschlüssel.
+
+    Das Token wird tolerant normalisiert (Groß/Klein, Bindestriche,
+    Leerzeichen). Die Zertifikat-Nr. wird absichtlich nicht gesucht;
+    sie landet wie jede unbekannte Eingabe in derselben "nicht bekannt"-
+    Antwort.
+    """
+    # sudo: öffentliche Route ohne Login; ausgegeben wird nur das
+    # reduzierte Dict aus _build_verify_data.
+    Keys = request.env['wb.license.key'].sudo()
+    raw = (value or '').strip()
+    if not raw:
+        return Keys.browse()
+    token = normalize_verify_token(raw)
+    if token:
+        license = Keys.search([('verify_token', '=', token)], limit=1)
+        if license:
+            return license
+    return Keys.search([('name', '=', raw)], limit=1)
 
 
 class PublicVerifyController(http.Controller):
@@ -160,8 +188,7 @@ class PublicVerifyController(http.Controller):
                 {'key': key},
             )
 
-        license = request.env['wb.license.key'].sudo().search(
-            [('name', '=', key)], limit=1)
+        license = _find_license(key)
         if not license:
             return request.render(
                 'wb_subscription.public_verify_not_found',
@@ -201,8 +228,7 @@ class PublicVerifyController(http.Controller):
             if not valid or score < RECAPTCHA_MIN_SCORE:
                 return {'error': 'CAPTCHA_FAILED', 'score': score}
 
-        license = request.env['wb.license.key'].sudo().search(
-            [('name', '=', key)], limit=1)
+        license = _find_license(key)
         if not license:
             return {'error': 'KEY_NOT_FOUND'}
 

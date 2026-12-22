@@ -21,11 +21,16 @@ Zahlenformate oder Unicode-Escaping einig werden zu müssen. Details in
 Enforcement über ``ir.config_parameter wb_subscription.hmac_enforcement``:
 
 * ``off``       — Header werden ignoriert, Verhalten wie vor dem Rollout
-* ``optional``  — Default. Gültige Signatur wird als Vertrauensmerkmal
-                  vermerkt, ungültige abgewiesen, fehlende toleriert.
-* ``required``  — Auf /check zusätzlich: Keys MIT hinterlegtem Secret müssen
-                  signieren. Keys ohne Secret bleiben zugelassen, sonst würde
-                  der Schalter jede Bestandsinstanz aussperren.
+* ``optional``  — Gültige Signatur wird als Vertrauensmerkmal vermerkt,
+                  ungültige abgewiesen, fehlende toleriert.
+* ``required``  — Default (seit 19.0.2.18.2). Auf /check zusätzlich: Keys MIT
+                  hinterlegtem Secret müssen signieren. Keys ohne Secret
+                  bleiben zugelassen, sonst würde der Schalter jede
+                  Bestandsinstanz aussperren.
+
+Unabhängig vom Modus ändert /check nur bei gültiger Signatur (``TRUST_HMAC``)
+Zustand (Ping-Metadaten, Instanzen, Eval, Kulanz, DEV-Lizenz, Telegram).
+Ohne Signatur ist /check rein lesend (Audit 12/2026).
 
 Das Secret wird nie geloggt, nie in Events geschrieben, nie zurückgegeben.
 """
@@ -48,6 +53,9 @@ NONCE_WINDOW_SECONDS = 900
 
 MAX_NONCE_LENGTH = 64
 
+ENFORCEMENT_PARAM = 'wb_subscription.hmac_enforcement'
+DEFAULT_ENFORCEMENT = 'required'
+
 # Ergebnis der Prüfung
 TRUST_ABSENT = 'absent'      # keine Signatur mitgeschickt
 TRUST_HMAC = 'hmac'          # Signatur geprüft und gültig
@@ -60,10 +68,14 @@ ERROR_REPLAY = 'SIGNATURE_REPLAY'
 
 
 def get_enforcement_mode():
-    """Liest den Enforcement-Modus, mit Fallback auf 'optional'."""
+    """Liest den Enforcement-Modus, mit Fallback auf 'required'.
+
+    Fehlt der Parameter oder steht Unsinn darin, gilt der strengste Modus:
+    ein Tippfehler darf die Pflicht nicht still abschalten.
+    """
     raw = (request.env['ir.config_parameter'].sudo().get_param(
-        'wb_subscription.hmac_enforcement') or '').strip().lower()
-    return raw if raw in ('off', 'optional', 'required') else 'optional'
+        ENFORCEMENT_PARAM) or '').strip().lower()
+    return raw if raw in ('off', 'optional', 'required') else DEFAULT_ENFORCEMENT
 
 
 def _header(name):

@@ -26,15 +26,28 @@ TELEGRAM_API_URL = 'https://api.telegram.org/bot{token}/sendMessage'
 DEFAULT_TIMEOUT = 8
 
 
+def redact_token(text, token):
+    """Ersetzt den Bot-Token in Fehlertexten, bevor sie geloggt werden."""
+    if not token:
+        return text
+    return text.replace(token, '***')
+
+
 class WbTelegramNotifier(models.AbstractModel):
     _name = 'wb.telegram.notifier'
     _description = 'Telegram-Alert-Service für Lizenz-Events'
 
+    # Alle Methoden sind @api.private (sonst beliebige Nachrichten an den
+    # Admin-Chat): /web/dataset/call_kw ist in Odoo 19 fuer
+    # jeden Login (auch Portal) offen und prueft vor dem Aufruf keine ACL.
+
+    @api.private
     @api.model
     def is_configured(self):
         icp = self.env['ir.config_parameter'].sudo()
         return bool(icp.get_param(TELEGRAM_TOKEN_PARAM) and icp.get_param(TELEGRAM_CHAT_ID_PARAM))
 
+    @api.private
     @api.model
     def send_message(self, message, chat_ids=None, parse_mode='HTML',
                      disable_web_preview=True, silent=False):
@@ -90,5 +103,10 @@ class WbTelegramNotifier(models.AbstractModel):
             )
             return False
         except requests.RequestException as e:
-            _logger.exception("[wb_subscription] Telegram-Send fehlgeschlagen: %s", e)
+            # Kein _logger.exception und kein roher Fehlertext: requests nennt
+            # die URL samt /bot<TOKEN>/ in der Meldung und im Traceback.
+            _logger.warning(
+                "[wb_subscription] Telegram-Send fehlgeschlagen: %s",
+                redact_token(str(e), token),
+            )
             return False

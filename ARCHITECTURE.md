@@ -604,8 +604,8 @@ def activate(self, **kw):
     # 3. Bereits aktiviert?
     if license.activated_at:
         log_event(license, 'activation_failed', reason='already_activated')
-        return json({'error': 'ALREADY_ACTIVATED',
-                     'bound_to': license.bound_domain}, 409)
+        # keine gebundene Domain zurueckgeben (Audit 12/2026)
+        return json({'error': 'ALREADY_ACTIVATED'}, 409)
 
     # 4. Code abgelaufen?
     if license.activation_expires_at and \
@@ -664,7 +664,21 @@ def activate(self, **kw):
 
 ### 6.5 `GET /license/verify/<key>`
 
-(unverändert — zeigt nur Public Key-Info)
+Seit 19.0.2.18.3 (Audit 12/2026, Entscheidung 21.12.2026): `<key>` ist das
+zufällige Prüf-Token `verify_token` (so im QR-Code). 20 Zeichen aus
+`ABCDEFGHJKMNPQRSTUVWXYZ23456789` (ohne 0/O/1/I/L), ~99 Bit, mit `secrets`
+erzeugt; angezeigt als `XXXX-XXXX-XXXX-XXXX-XXXX`, gespeichert ohne
+Bindestriche. Die Eingabe wird normalisiert (Groß/Klein, Bindestriche,
+Leerzeichen). Der Lizenzschlüssel wird für vorher gedruckte Zertifikate weiter
+angenommen. Die fortlaufende Zertifikat-Nr. (`LIZ-JJJJ-NNNNN`) ist **kein**
+Suchschlüssel: sie ließe sich durchzählen und bekommt dieselbe „nicht
+bekannt“-Antwort wie jede unbekannte Eingabe. Die Antwort nennt den
+Lizenzschlüssel nicht. Rate-Limit (20/h/IP) und reCAPTCHA unverändert.
+
+`verify_token` wird in `create()` vergeben (Altbestand: Migration
+19.0.2.18.3, sonst spätestens beim PDF-Erzeugen), ist eindeutig
+(`models.UniqueIndex`) und lässt sich nur von Superuser-Code setzen
+(create/write per RPC → AccessError). Lizenzverwalter können es lesen.
 
 ---
 
@@ -675,6 +689,13 @@ def activate(self, **kw):
 **Wichtig v1.1:** Das Zertifikat zeigt **NUR den Public Key**, NICHT den
 Activation-Code! Der Code ist ein Geheimnis und wird ausschließlich in
 der Aktivierungs-Email verschickt.
+
+**Seit 19.0.2.18.2 (Audit 12/2026):** Auch der Public Key steht nicht mehr auf
+dem Zertifikat und nicht im QR-Code. Zertifikate werden weitergegeben, der Key
+identifiziert die Lizenz bei `/api/license/check`. **Seit 19.0.2.18.3:** QR-Code
+und Verify-URL tragen das Prüf-Token (siehe 6.5), darunter steht es als
+„Prüf-Code“ in Vierergruppen. Die Zertifikat-Nr. bleibt als lesbare Referenz
+im Kopf. Die Skizze unten zeigt den alten Stand.
 
 ```
 ╔═══════════════════════════════════════════════════════════╗

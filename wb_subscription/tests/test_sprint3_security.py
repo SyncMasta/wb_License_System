@@ -27,7 +27,10 @@ class TestActivationReplayDedup(TransactionCase):
     """L-C1: Activation-Request-Dedup."""
 
     def test_dedup_with_request_id_returns_cached(self):
-        """Identische request_id → gespeichertes Payload zurueckgegeben."""
+        """Identische request_id + Key → gespeichertes Payload zurueckgegeben.
+
+        Seit Audit 12/2026 ist der Treffer an den Key gebunden (fremder Key
+        siehe test_rpc_exposure.test_replay_cache_bound_to_key)."""
         ActReq = self.env['wb.license.activation_request']
         rid = '11111111-1111-1111-1111-111111111111'
         ActReq.record_result(
@@ -36,10 +39,10 @@ class TestActivationReplayDedup(TransactionCase):
             payload={'status': 'ok', 'state': 'active'},
         )
         cached = ActReq.find_replay(
-            request_id=rid, key='ANOTHER-KEY-VALUE',
+            request_id=rid, key='AAAAA-AAAAA-AAAAA-AAAAA-AAAAA',
             domain='ignored.example', db_uuid='uuid-different')
         self.assertEqual(cached, {'status': 'ok', 'state': 'active'},
-                         'request_id-Match muss gewinnen — andere Felder ignoriert')
+                         'request_id+Key-Match muss gewinnen — Domain/UUID ignoriert')
 
     def test_dedup_legacy_bucket_within_hour(self):
         """Ohne request_id → (key, domain, db_uuid)-Match innerhalb 1h."""

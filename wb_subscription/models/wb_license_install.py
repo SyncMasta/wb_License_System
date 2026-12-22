@@ -255,6 +255,7 @@ class WbLicenseInstall(models.Model):
             else:
                 rec.days_until_conversion = 0
 
+    @api.private
     @api.model
     def announce(self, product_code, domain, db_uuid, **kwargs):
         """Upsert-Einstieg für den /api/license/announce-Endpoint.
@@ -304,6 +305,7 @@ class WbLicenseInstall(models.Model):
         })
         return self.sudo().create(vals)
 
+    @api.private
     @api.model
     def submit_lead(self, payload):
         """Upsert + Lead/Opportunity-Erzeugung aus dem Kunden-Wizard.
@@ -500,6 +502,7 @@ class WbLicenseInstall(models.Model):
         self.sudo().write({'crm_lead_id': lead.id})
         return lead
 
+    @api.private
     def mark_converted(self, license):
         """Setzt State auf 'converted' und verknüpft die erzeugte Lizenz.
 

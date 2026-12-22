@@ -185,11 +185,16 @@ class WbProductRelease(models.Model):
             rec.write({'state': 'archived', 'is_current': False})
         return True
 
+    @api.private
     def increment_download_count(self):
         """Wird vom Portal-Controller bei jedem Download aufgerufen."""
         for rec in self:
             rec.sudo().download_count = rec.download_count + 1
 
+    # @api.private: legt per sudo veroeffentlichte Releases an, die der
+    # Lizenz-Ping an alle Kunden ausliefert. Ueber RPC waere das fuer jeden
+    # Login (auch Portal) eine Lieferketten-Luecke. Nur serverseitig nutzen.
+    @api.private
     @api.model
     def create_with_file(self, product_tmpl_id, version, file_b64, filename,
                           changelog=None, set_current=False):

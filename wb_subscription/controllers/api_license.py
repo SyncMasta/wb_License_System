@@ -84,6 +84,12 @@ class ApiLicenseController(http.Controller):
         ``download_url`` zurück, damit der Client einen Banner anzeigen
         kann. Reines Datenfeld, keine automatische Auslieferung.
 
+        Zustand ändert /check nur bei gültiger HMAC-Signatur (Audit 12/2026):
+        Ping-Metadaten, Ping-Event, installierte Modulversion und die
+        Bewertung fremder Instanzen (Eval, Kulanz, freie DEV-Lizenz,
+        Telegram). Ohne Signatur ist der Aufruf rein lesend — der Key steht
+        auf Rechnungen und in Kunden-DBs und ist kein Besitznachweis.
+
         Rate-Limit (Sprint 3 / L-C2): zwei Achsen.
         * pro IP: 100/h (gegen breites Scanning)
         * pro Key: 200/h (gegen Multi-IP-Scanning desselben Keys —
@@ -120,18 +126,20 @@ class ApiLicenseController(http.Controller):
                 and api_signature.signature_required_for(license)):
             return {'error': api_signature.ERROR_REQUIRED}
 
-        license.record_ping(ip=_client_ip(), user_agent=_client_ua())
-        request.env['wb.license.event'].sudo().log_event(
-            license, 'ping',
-            ip_address=_client_ip(), user_agent=_client_ua(),
-            domain=kw.get('domain'), db_uuid=kw.get('db_uuid'),
-            details={'trust': trust},
-        )
+        trusted = trust == api_signature.TRUST_HMAC
+        if trusted:
+            license.record_ping(ip=_client_ip(), user_agent=_client_ua())
+            request.env['wb.license.event'].sudo().log_event(
+                license, 'ping',
+                ip_address=_client_ip(), user_agent=_client_ua(),
+                domain=kw.get('domain'), db_uuid=kw.get('db_uuid'),
+                details={'trust': trust},
+            )
 
         domain = (kw.get('domain') or '').strip()
         db_uuid = (kw.get('db_uuid') or '').strip()
         module_version = (kw.get('module_version') or '').strip()
-        if module_version and license.product_code and domain and db_uuid:
+        if trusted and module_version and license.product_code and domain and db_uuid:
             install = request.env['wb.license.install'].sudo().search([
                 ('product_code', '=', license.product_code),
                 ('domain', '=', domain),
@@ -172,7 +180,8 @@ class ApiLicenseController(http.Controller):
         # ``state`` bleibt im alten Vokabular, damit auch aeltere Clients
         # richtig sperren; ``instance`` traegt die Details fuer neue Clients.
         instance = license.resolve_instance(
-            domain, db_uuid, kw.get('is_neutralized') is True)
+            domain, db_uuid, kw.get('is_neutralized') is True,
+            readonly=not trusted)
         if instance and instance['status'] == 'production':
             # Umgewandelte DEV-DB: Antwort wie fuer eine eigene Produktivlizenz,
             # ohne instance-Block (DECISIONS.md #92). Der Client muss den Key

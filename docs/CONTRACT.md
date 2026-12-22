@@ -152,8 +152,13 @@ LF-getrennt, kein abschließender Umbruch. Signatur = `HMAC-SHA256(secret, base)
 | Wert | Verhalten |
 |---|---|
 | `off` | Header werden ignoriert. Verhalten wie vor dem Rollout. |
-| `optional` | **Default.** Gültige Signatur wird vermerkt, ungültige abgewiesen, fehlende toleriert. |
-| `required` | Auf `/check` zusätzlich: Schlüssel **mit** hinterlegtem Secret müssen signieren. Schlüssel ohne Secret bleiben zugelassen — sonst sperrt der Schalter jede Bestandsinstanz aus. |
+| `optional` | Gültige Signatur wird vermerkt, ungültige abgewiesen, fehlende toleriert. |
+| `required` | **Default** (seit 19.0.2.18.2, die Migration setzt den Parameter). Auf `/check` zusätzlich: Schlüssel **mit** hinterlegtem Secret müssen signieren. Schlüssel ohne Secret bleiben zugelassen — sonst sperrt der Schalter jede Bestandsinstanz aus. |
+
+In jedem Modus ändert `/check` Zustand nur bei gültiger Signatur: Ping-Metadaten, Ping-Event,
+installierte Modulversion, fremde Instanzen (Eval, Kulanz, freie DEV-Lizenz) und Telegram.
+Ein unsignierter `/check` ist rein lesend und bekommt für eine unbekannte fremde Instanz
+`instance.status = mismatch` (`state = expired`).
 
 **Umstellen nur über das ORM, nie per SQL.** Odoo puffert Systemparameter je Worker-Prozess.
 Ein `UPDATE ir_config_parameter` wirkt deshalb erst nach einem Dienstneustart — der Schalter sieht
@@ -165,7 +170,7 @@ env['ir.config_parameter'].sudo().set_param('wb_subscription.hmac_enforcement', 
 env.cr.commit()
 ```
 
-Zurück auf den Default heißt: den Parameter löschen, nicht auf einen leeren String setzen.
+Zurück auf den Default (`required`) heißt: den Parameter löschen, nicht auf einen leeren String setzen.
 
 `/lead` verlangt **nie** eine Signatur: wer eine Lizenz anfragt, hat per Definition noch keinen
 Schlüssel und kein Secret. Ein Bestandskunde kann signieren, was den Eingang serverseitig von

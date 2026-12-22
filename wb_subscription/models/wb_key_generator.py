@@ -49,6 +49,12 @@ class WbKeyGenerator(models.AbstractModel):
     _name = 'wb.key.generator'
     _description = 'WB Key/Code/Ticket-Generator und Krypto-Helfer'
 
+    # Alle Methoden sind @api.private und nur serverseitig nutzbar
+    # (encrypt/decrypt_code waeren sonst ein Fernet-Orakel):
+    # /web/dataset/call_kw ist in Odoo 19 fuer jeden Login (auch Portal)
+    # offen und prueft vor dem Aufruf keine ACL.
+
+    @api.private
     @api.model
     def compute_checksum(self, data):
         """2-stellige Base32-Prüfziffer über UPPERCASE(data).
@@ -58,6 +64,7 @@ class WbKeyGenerator(models.AbstractModel):
         total = sum(ord(c) for c in data.upper()) % 1024
         return CHECKSUM_ALPHABET[total // 32] + CHECKSUM_ALPHABET[total % 32]
 
+    @api.private
     @api.model
     def generate_public_key(self, product_code):
         """Erzeugt einen Public Key im Format WB-{PROD}-{UUID8}{CHK}."""
@@ -70,6 +77,7 @@ class WbKeyGenerator(models.AbstractModel):
         checksum = self.compute_checksum(payload)
         return f"{payload}{checksum}"
 
+    @api.private
     @api.model
     def generate_activation_code(self):
         """25-stelliger Activation-Code in 5er-Gruppen.
@@ -80,6 +88,7 @@ class WbKeyGenerator(models.AbstractModel):
         raw = ''.join(secrets.choice(CODE_ALPHABET) for _ in range(25))
         return '-'.join(raw[i:i + 5] for i in range(0, 25, 5))
 
+    @api.private
     @api.model
     def validate_key_format(self, key):
         """Format-Check für Public Key inklusive Checksum-Validierung.
@@ -96,6 +105,7 @@ class WbKeyGenerator(models.AbstractModel):
         payload = f"WB-{product_code}-{uuid_short}"
         return self.compute_checksum(payload) == checksum
 
+    @api.private
     @api.model
     def validate_activation_code_format(self, code):
         """Format-Check für Activation-Code (25 Zeichen, 5 Gruppen, ohne 0/1/I/O)."""
@@ -103,6 +113,7 @@ class WbKeyGenerator(models.AbstractModel):
             return False
         return bool(CODE_FORMAT_RE.match(code))
 
+    @api.private
     @api.model
     def hash_activation_code(self, code):
         """bcrypt-Hash für Activation-Code. 12 Runden ≈ 200ms.
@@ -115,6 +126,7 @@ class WbKeyGenerator(models.AbstractModel):
         import bcrypt
         return bcrypt.hashpw(code.encode('utf-8'), bcrypt.gensalt(rounds=12))
 
+    @api.private
     @api.model
     def verify_activation_code(self, code, stored_hash):
         """Prüft Klartext-Code gegen bcrypt-Hash.
@@ -181,6 +193,7 @@ class WbKeyGenerator(models.AbstractModel):
                     keys.append(Fernet(raw.encode('utf-8')))
         return MultiFernet(keys)
 
+    @api.private
     @api.model
     def encrypt_code(self, plaintext):
         """Fernet-Encryption für temporäre Ticket-Code-Speicherung.
@@ -191,6 +204,7 @@ class WbKeyGenerator(models.AbstractModel):
         """
         return self._get_fernet().encrypt(plaintext.encode('utf-8'))
 
+    @api.private
     @api.model
     def decrypt_code(self, ciphertext):
         """Fernet-Decryption für Portal-Code-Anzeige nach OTP-Verify.
@@ -217,6 +231,7 @@ class WbKeyGenerator(models.AbstractModel):
     # API-Secret + HMAC-Signatur (DECISION: HMAC fuer /check und /lead)
     # ----------------------------------------
 
+    @api.private
     @api.model
     def generate_api_secret(self):
         """Erzeugt ein API-Secret fuer HMAC-signierte Client-Requests.
@@ -227,11 +242,13 @@ class WbKeyGenerator(models.AbstractModel):
         """
         return API_SECRET_PREFIX + secrets.token_urlsafe(32)[:43]
 
+    @api.private
     @api.model
     def validate_api_secret_format(self, secret):
         """Format-Check ohne DB-Zugriff."""
         return bool(secret) and bool(API_SECRET_FORMAT_RE.match(secret))
 
+    @api.private
     @api.model
     def build_signature_base(self, key, timestamp, nonce, body):
         """Baut den zu signierenden String.
@@ -260,6 +277,7 @@ class WbKeyGenerator(models.AbstractModel):
             nonce or '', body_hash,
         ])
 
+    @api.private
     @api.model
     def compute_request_signature(self, secret, key, timestamp, nonce, body):
         """HMAC-SHA256 ueber ``build_signature_base``, hex lowercase."""
@@ -268,6 +286,7 @@ class WbKeyGenerator(models.AbstractModel):
             secret.encode('utf-8'), base.encode('utf-8'), hashlib.sha256,
         ).hexdigest()
 
+    @api.private
     @api.model
     def verify_request_signature(self, secret, key, timestamp, nonce, body,
                                  signature):
@@ -289,6 +308,7 @@ class WbKeyGenerator(models.AbstractModel):
             return False
         return hmac.compare_digest(expected, provided.lower())
 
+    @api.private
     @api.model
     def generate_ticket_token(self):
         """TCKT-{22-Zeichen-base64url-UUID4}. Siehe ARCHITECTURE.md 4.7."""
@@ -296,6 +316,7 @@ class WbKeyGenerator(models.AbstractModel):
         encoded = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
         return f"TCKT-{encoded}"
 
+    @api.private
     @api.model
     def generate_email_otp(self):
         """6-stellige Ziffern-OTP für Portal-Ticket-Bestätigung.
@@ -305,6 +326,7 @@ class WbKeyGenerator(models.AbstractModel):
         """
         return ''.join(str(secrets.randbelow(10)) for _ in range(6))
 
+    @api.private
     @api.model
     def hash_otp(self, otp):
         """bcrypt-Hash für OTP. Leicht günstiger (8 Runden) als Activation-Code,
@@ -312,6 +334,7 @@ class WbKeyGenerator(models.AbstractModel):
         import bcrypt
         return bcrypt.hashpw(otp.encode('utf-8'), bcrypt.gensalt(rounds=8))
 
+    @api.private
     @api.model
     def verify_otp(self, otp, stored_hash):
         import bcrypt
@@ -324,6 +347,7 @@ class WbKeyGenerator(models.AbstractModel):
         except (ValueError, TypeError):
             return False
 
+    @api.private
     @api.model
     def compute_fingerprint(self, domain, db_uuid):
         """SHA256 über domain + db_uuid für Instanz-Fingerprint.
