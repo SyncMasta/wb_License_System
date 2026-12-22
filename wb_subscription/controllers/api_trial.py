@@ -46,7 +46,7 @@ def _rate_limit(bucket_key, endpoint, default_max, default_window):
 class ApiTrialController(http.Controller):
 
     @http.route('/api/license/trial',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_WB_ONLY)
     def request_trial(self, **kw):
         """Trial-Anfrage mit Lead-Capture, Freigabe per Klick (DECISIONS.md #94).
@@ -157,7 +157,7 @@ class ApiTrialController(http.Controller):
         return trial._response()
 
     @http.route('/api/wb_subscription/order',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_WB_ONLY)
     def create_order(self, **kw):
         """Bestellung von wissen-beratung.de.

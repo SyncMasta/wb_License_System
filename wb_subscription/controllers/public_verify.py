@@ -215,7 +215,7 @@ class PublicVerifyController(http.Controller):
         )
 
     @http.route('/license/verify/<string:key>/check',
-                type='json', auth='public', methods=['POST'], csrf=False)
+                type='jsonrpc', auth='public', methods=['POST'], csrf=False)
     def verify_check(self, key, **kw):
         """JSON-Endpoint: prüft reCAPTCHA und gibt Lizenz-Daten zurück."""
         if not _rate_limit_check():

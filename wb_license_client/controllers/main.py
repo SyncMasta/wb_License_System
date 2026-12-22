@@ -11,7 +11,7 @@ from odoo.http import request
 class WbLicenseClientController(http.Controller):
 
     @http.route('/wb_license_client/get_all_infos',
-                type='json', auth='user', methods=['POST'])
+                type='jsonrpc', auth='user', methods=['POST'])
     def get_all_license_infos(self):
         """Gibt alle wb.license.info-Records der aktuellen Company zurück.
 

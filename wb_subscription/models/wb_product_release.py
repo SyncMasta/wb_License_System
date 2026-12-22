@@ -74,11 +74,9 @@ class WbProductRelease(models.Model):
         required=True,
         default='draft',
         index=True,
-        tracking=True,
     )
     is_current = fields.Boolean(
         index=True,
-        tracking=True,
         help="Genau eine Release pro Produkt darf 'is_current' sein. "
              "Diese Release wird vom Lizenz-Ping als neueste Version "
              "ausgeliefert. Wird durch action_set_current gesetzt.",
