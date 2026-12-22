@@ -22,7 +22,6 @@
         <field name="model">wb.license.key</field>
         <field name="report_type">qweb-pdf</field>
         <field name="report_name">wb_subscription.report_license_certificate_document</field>
-        <field name="report_file">wb_subscription.report_license_certificate_document</field>
         <field name="paperformat_id" ref="paperformat_wb_certificate"/>
         <field name="print_report_name">(object.certificate_number or 'Zertifikat')</field>
         <field name="binding_model_id" ref="model_wb_license_key"/>
