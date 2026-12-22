@@ -1,7 +1,7 @@
 """HTTP-Endpoints für Kunden-Clients.
 
 Alle Endpoints:
-- type='json' (kein HTML)
+- type='jsonrpc' (kein HTML)
 - auth='public' (kein Login — Auth erfolgt über Key+Code bzw. Format-Check)
 - csrf=False (API-Calls)
 - cors='*' (Kunden-Odoos haben beliebige Domains)
@@ -71,7 +71,7 @@ def _product_mismatch(kw, license):
 class ApiLicenseController(http.Controller):
 
     @http.route('/api/license/check',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def check_license(self, **kw):
         """Täglicher Ping — gibt aktuellen Status zurück.
@@ -209,7 +209,7 @@ class ApiLicenseController(http.Controller):
         return response
 
     @http.route('/api/license/activate',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def activate_license(self, **kw):
         """Erstaktivierung mit Key + Activation-Code.
@@ -330,7 +330,7 @@ class ApiLicenseController(http.Controller):
         return payload
 
     @http.route('/api/license/announce',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def announce_install(self, **kw):
         """Lead-Registry — wird vom Client beim Install/Boot eines unlizenzierten
@@ -362,7 +362,7 @@ class ApiLicenseController(http.Controller):
         return {'status': 'ok'}
 
     @http.route('/api/license/lead',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def submit_lead(self, **kw):
         """Lead-/Verkaufschancen-Eingang aus dem Kunden-Wizard.
@@ -457,7 +457,7 @@ class ApiLicenseController(http.Controller):
         }
 
     @http.route('/api/license/lookup',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def lookup_license(self, **kw):
         """Zero-Touch-Aktivierung: Auto-Bind einer armierten Lizenz.
@@ -532,7 +532,7 @@ class ApiLicenseController(http.Controller):
         }
 
     @http.route('/api/license/migrate',
-                type='json', auth='public', methods=['POST'],
+                type='jsonrpc', auth='public', methods=['POST'],
                 csrf=False, cors=CORS_ANY)
     def request_migration(self, **kw):
         """Migrations-Antrag.
