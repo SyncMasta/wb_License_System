@@ -204,7 +204,7 @@
                                     <field name="dev_license_id"/>
                                     <field name="last_seen_at"/>
                                     <button name="action_create_dev_quotation" type="object"
-                                            string="DEV-Angebot erstellen" icon="fa-flask"
+                                            string="DEV-Angebot erstellen" icon="science"
                                             invisible="not is_neutralized or status in ('dev', 'production')"
                                             groups="wb_subscription.group_wb_subscription_manager"/>
                                 </list>

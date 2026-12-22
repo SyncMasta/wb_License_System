@@ -51,7 +51,7 @@
                         </h1>
                         <h3 invisible="not is_current">
                             <span class="badge text-bg-success">
-                                <i class="fa fa-star"/> Aktuelle Version
+                                <i class="oi oi-filled" data-icon="star"/> Aktuelle Version
                             </span>
                         </h3>
                     </div>

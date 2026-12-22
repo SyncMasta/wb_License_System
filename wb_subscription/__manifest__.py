@@ -41,7 +41,6 @@ Siehe ARCHITECTURE.md v1.5 für Details.
     },
     'data': [
         'security/wb_subscription_security.xml',
-        'security/ir.model.access.csv',
         'data/ir_sequence_data.xml',
         'data/wb_license_tag_data.xml',
         'data/mail_template_data.xml',
@@ -74,6 +73,7 @@ Siehe ARCHITECTURE.md v1.5 für Details.
         'views/newsletter_optin_templates.xml',
         'views/wb_dashboard_views.xml',
         'views/menu.xml',
+        'security/ir.access.csv',
     ],
     'assets': {
         'web.report_assets_common': [

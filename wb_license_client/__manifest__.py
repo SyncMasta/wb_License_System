@@ -35,7 +35,6 @@ Siehe ARCHITECTURE.md v1.5 und docs/modules/wb_license_client.md für Details.
         'web',
     ],
     'data': [
-        'security/ir.model.access.csv',
         'data/ir_config_parameter_data.xml',
         'data/ir_cron_data.xml',
         'data/mail_template_data.xml',
@@ -44,6 +43,7 @@ Siehe ARCHITECTURE.md v1.5 und docs/modules/wb_license_client.md für Details.
         'views/wb_license_info_views.xml',
         'views/res_config_settings_views.xml',
         'views/menu.xml',
+        'security/ir.access.csv',
     ],
     'assets': {
         'web.assets_backend': [

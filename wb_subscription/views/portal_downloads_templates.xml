@@ -7,23 +7,19 @@
               inherit_id="portal.portal_my_home"
               priority="35">
         <xpath expr="//div[hasclass('o_portal_docs')]" position="inside">
-            <t t-call="portal.portal_docs_entry">
-                <t t-set="title">Modul-Downloads</t>
-                <t t-set="url" t-value="'/my/downloads'"/>
-                <t t-set="text">Aktuelle Versionen Ihrer lizensierten WISSEN BERATUNG-Module herunterladen.</t>
-                <t t-set="placeholder_count" t-value="'wb_download_count'"/>
-            </t>
+            <t t-call="portal.portal_docs_entry"
+                title.translate="Modul-Downloads"
+                url.f="/my/downloads"
+                text.translate="Aktuelle Versionen Ihrer lizensierten WISSEN BERATUNG-Module herunterladen."
+                placeholder_count.f="wb_download_count"/>
         </xpath>
     </template>
 
     <!-- /my/downloads — Liste der lizensierten Module + Link zur Versions-History -->
     <template id="portal_my_downloads" name="Portal: My Downloads">
-        <t t-call="portal.portal_layout">
-            <t t-set="breadcrumbs_searchbar" t-value="True"/>
+        <t t-call="portal.portal_layout" breadcrumbs_searchbar="True">
 
-            <t t-call="portal.portal_searchbar">
-                <t t-set="title">Modul-Downloads</t>
-            </t>
+            <t t-call="portal.portal_searchbar" title.translate="Modul-Downloads"/>
 
             <t t-if="not rows">
                 <div class="alert alert-info" role="status">
@@ -73,7 +69,7 @@
                             <td class="text-end">
                                 <a t-att-href="'/my/downloads/%d' % row['license'].id"
                                    class="btn btn-primary btn-sm">
-                                    <i class="fa fa-list"/> Anzeigen
+                                    <i class="oi" data-icon="format_list_bulleted"/> Anzeigen
                                 </a>
                             </td>
                         </tr>
@@ -85,14 +81,12 @@
 
     <!-- /my/downloads/<license_id> — Versions-History für eine Lizenz -->
     <template id="portal_license_releases" name="Portal: License Releases">
-        <t t-call="portal.portal_layout">
-            <t t-set="breadcrumbs_searchbar" t-value="True"/>
+        <t t-call="portal.portal_layout" breadcrumbs_searchbar="True">
 
-            <t t-call="portal.portal_searchbar">
-                <t t-set="title">
-                    <span t-out="product_name"/>
-                </t>
+            <t t-set="title">
+                <span t-out="product_name"/>
             </t>
+            <t t-call="portal.portal_searchbar" title="title"/>
 
             <ol class="breadcrumb mb-3">
                 <li class="breadcrumb-item">
@@ -127,7 +121,7 @@
                             <strong t-out="release.version"/>
                             <t t-if="release.is_current">
                                 <span class="badge text-bg-success ms-2">
-                                    <i class="fa fa-star"/> Aktuell
+                                    <i class="oi oi-filled" data-icon="star"/> Aktuell
                                 </span>
                             </t>
                         </td>
@@ -148,7 +142,7 @@
                         <td class="text-end">
                             <a t-att-href="'/my/downloads/%d/%d' % (license.id, release.id)"
                                t-att-class="'btn btn-sm ' + ('btn-primary' if release.is_current else 'btn-outline-secondary')">
-                                <i class="fa fa-download"/>
+                                <i class="oi" data-icon="download"/>
                                 <t t-out="release.filename or ('module-' + (release.version or '') + '.tar.gz')"/>
                             </a>
                         </td>

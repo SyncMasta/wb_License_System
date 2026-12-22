@@ -1,0 +1,5 @@
+id,name,model_id,group_id/id,operation,domain
+access_wb_license_info_user,wb.license.info user read,wb.license.info,base.group_user,r,
+access_wb_license_info_admin,wb.license.info admin,wb.license.info,base.group_system,crud,
+access_wb_license_activate_wizard,activate wizard,wb.license.activate.wizard,base.group_system,crud,
+access_wb_license_migrate_wizard,migrate wizard,wb.license.migrate.wizard,base.group_system,crud,
