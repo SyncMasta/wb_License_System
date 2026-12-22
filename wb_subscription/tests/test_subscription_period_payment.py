@@ -175,7 +175,19 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         self.assertEqual(len(self._key(order)), 1)
         self.assertEqual(self._events(key, 'renewal'), 0)
 
+    def _mit_buchhaltung(self):
+        """Wie in WB `Main`: Die Enterprise-Buchhaltung (Modul `accountant`)
+        meldet bezahlte Rechnungen als 'in_payment' und erzwingt fuer Zahlungen
+        ohne Zwischenkonto keinen Buchungssatz. Ohne das Modul (reine
+        Test-DB) bucht Odoo jede Zahlung sofort und die Rechnung ist 'paid'.
+        Der Hook wird hier gesetzt, damit die Tests denselben Fall pruefen wie
+        das Livesystem, unabhaengig von den installierten Modulen."""
+        self.startPatcher(patch.object(
+            type(self.env['account.move']), '_get_invoice_in_payment_state',
+            return_value='in_payment'))
+
     def test_payment_without_journal_entry(self):
+        self._mit_buchhaltung()
         order = self._order()
         move, ende = self._invoice(order)
         payment = self._register(move, self.journal_ohne)
@@ -333,6 +345,7 @@ class TestSubscriptionPeriodPayment(TransactionCase):
         self.assertEqual(self.telegram.call_count, 1)
 
     def test_payment_without_entry_reset_notifies(self):
+        self._mit_buchhaltung()
         order = self._order()
         move, ende = self._invoice(order)
         payment = self._register(move, self.journal_ohne, user=self.buchhalter)
