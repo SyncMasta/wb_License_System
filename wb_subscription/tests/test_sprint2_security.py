@@ -84,7 +84,7 @@ class TestFernetRotation(TransactionCase):
         # Key allein NICHT entschluesselbar
         new_cipher = Gen.encrypt_code('NEW-CODE-99999')
         with self.assertRaises(InvalidToken):
-            Fernet(old_key.encode()).decrypt(new_cipher)
+            Fernet(old_key.encode()).decrypt(new_cipher.content)
 
     def test_decrypt_fails_when_key_dropped_from_history(self):
         Gen = self.env['wb.key.generator']

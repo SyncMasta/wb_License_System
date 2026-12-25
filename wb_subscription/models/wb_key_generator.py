@@ -22,6 +22,7 @@ import uuid
 
 from odoo import _, api, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools.binary import BinaryBytes, BinaryValue
 
 _logger = logging.getLogger(__name__)
 
@@ -37,6 +38,19 @@ CHECKSUM_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 # geleaktes Secret im Log sofort als solches erkennbar ist.
 API_SECRET_PREFIX = 'WBS-'
 API_SECRET_FORMAT_RE = re.compile(r'^WBS-[A-Za-z0-9_\-]{43}$')
+
+
+def _stored_bytes(value):
+    """Rohbytes eines gespeicherten Hashes oder Chiffrats.
+
+    Odoo 20 liefert Binary-Felder als ``BinaryValue``; bcrypt und Fernet
+    brauchen ``bytes``. Strings kommen aus Altdaten oder Tests.
+    """
+    if isinstance(value, BinaryValue):
+        return value.content
+    if isinstance(value, str):
+        return value.encode('utf-8')
+    return value
 
 # Signatur-Schema. Version im String, damit ein spaeterer Wechsel des
 # Verfahrens nicht an der Header-Syntax scheitert.
@@ -124,7 +138,8 @@ class WbKeyGenerator(models.AbstractModel):
         Jahrtausende für Erfolg).
         """
         import bcrypt
-        return bcrypt.hashpw(code.encode('utf-8'), bcrypt.gensalt(rounds=12))
+        # BinaryBytes: Odoo 20 nimmt in Binary-Feldern keine rohen bytes an.
+        return BinaryBytes(bcrypt.hashpw(code.encode('utf-8'), bcrypt.gensalt(rounds=12)))
 
     @api.private
     @api.model
@@ -137,8 +152,7 @@ class WbKeyGenerator(models.AbstractModel):
         import bcrypt
         if not stored_hash or not code:
             return False
-        if isinstance(stored_hash, str):
-            stored_hash = stored_hash.encode('utf-8')
+        stored_hash = _stored_bytes(stored_hash)
         try:
             return bcrypt.checkpw(code.encode('utf-8'), stored_hash)
         except (ValueError, TypeError):
@@ -202,7 +216,7 @@ class WbKeyGenerator(models.AbstractModel):
         Wird nach Ticket-Consume gelöscht (DECISION #48b).
         Encrypt nutzt immer den aktuellen (ersten) Key.
         """
-        return self._get_fernet().encrypt(plaintext.encode('utf-8'))
+        return BinaryBytes(self._get_fernet().encrypt(plaintext.encode('utf-8')))
 
     @api.private
     @api.model
@@ -219,7 +233,7 @@ class WbKeyGenerator(models.AbstractModel):
         if not ciphertext:
             raise UserError(_("Kein verschlüsselter Code im Ticket vorhanden."))
         try:
-            return self._get_fernet().decrypt(ciphertext).decode('utf-8')
+            return self._get_fernet().decrypt(_stored_bytes(ciphertext)).decode('utf-8')
         except InvalidToken:
             raise UserError(_(
                 "Ticket-Decryption fehlgeschlagen mit allen bekannten Keys "
@@ -332,7 +346,7 @@ class WbKeyGenerator(models.AbstractModel):
         """bcrypt-Hash für OTP. Leicht günstiger (8 Runden) als Activation-Code,
         weil OTP nur 10min gültig und mit 5 Versuchen gekappt ist."""
         import bcrypt
-        return bcrypt.hashpw(otp.encode('utf-8'), bcrypt.gensalt(rounds=8))
+        return BinaryBytes(bcrypt.hashpw(otp.encode('utf-8'), bcrypt.gensalt(rounds=8)))
 
     @api.private
     @api.model
@@ -340,8 +354,7 @@ class WbKeyGenerator(models.AbstractModel):
         import bcrypt
         if not stored_hash or not otp:
             return False
-        if isinstance(stored_hash, str):
-            stored_hash = stored_hash.encode('utf-8')
+        stored_hash = _stored_bytes(stored_hash)
         try:
             return bcrypt.checkpw(otp.encode('utf-8'), stored_hash)
         except (ValueError, TypeError):

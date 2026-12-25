@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from odoo import fields
 from odoo.tests import TransactionCase, tagged
+from odoo.tools.binary import BinaryBytes
 
 
 @tagged('wb_subscription', 'wb_dashboard')
@@ -85,13 +86,13 @@ class TestDashboard(TransactionCase):
         Ticket.create({
             'license_id': license.id,
             'email': 'a@b.de',
-            'encrypted_code': b'fake-encrypted-bytes',
+            'encrypted_code': BinaryBytes(b'fake-encrypted-bytes'),
             'state': 'pending',
         })
         Ticket.create({
             'license_id': license.id,
             'email': 'a@b.de',
-            'encrypted_code': b'fake-encrypted-bytes',
+            'encrypted_code': BinaryBytes(b'fake-encrypted-bytes'),
             'state': 'awaiting_otp',
         })
         Ticket.create({

@@ -35,6 +35,7 @@ Siehe ARCHITECTURE.md v1.5 für Details.
         'portal',
         'crm',
         'mass_mailing',
+        'wb_partner_company',
     ],
     'external_dependencies': {
         'python': ['bcrypt', 'cryptography'],

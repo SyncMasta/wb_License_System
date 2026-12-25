@@ -225,8 +225,7 @@ class ApiTrialController(http.Controller):
                 'zip': (kw.get('zip') or '').strip()[:24],
                 'city': (kw.get('city') or '').strip()[:128],
                 'vat': (kw.get('vat') or '').strip()[:32],
-                'is_company': bool(kw.get('company_name')),
-                'company_type': 'company' if kw.get('company_name') else 'person',
+                'wb_is_company': bool(kw.get('company_name')),
             })
 
         order = request.env['sale.order'].sudo().create({

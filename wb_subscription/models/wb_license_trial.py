@@ -274,8 +274,7 @@ class WbLicenseTrialRequest(models.Model):
                     'name': rec.company_name or rec.contact_name,
                     'email': rec.contact_email,
                     'phone': rec.contact_phone,
-                    'company_type': 'company' if rec.company_name else 'person',
-                    'is_company': bool(rec.company_name),
+                    'wb_is_company': bool(rec.company_name),
                     'comment': _("Auto-erzeugt aus Trial-Request %s") % rec.name,
                 })
 
