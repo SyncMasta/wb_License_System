@@ -193,7 +193,6 @@ class TestPortalDownloadWhitelist(TransactionCase):
         super().setUp()
         self.parent_partner = self.env['res.partner'].create({
             'name': 'Acme GmbH',
-            'is_company': True,
             'email': 'acme@example.com',
         })
         self.contact_a = self.env['res.partner'].create({

@@ -145,3 +145,25 @@ class TestTicketWorkflow(TransactionCase):
         ticket.invalidate_recordset()
         self.assertEqual(ticket.state, 'expired')
         self.assertFalse(ticket.encrypted_code)
+
+    def test_values_from_odoo_19_remain_usable(self):
+        """Odoo 19 schrieb bcrypt-Hashes und Fernet-Tokens als Rohbytes in
+        die Spalte. Nach dem Upgrade müssen sie prüf- und entschlüsselbar sein."""
+        import bcrypt
+        ticket, _ = self._make_ticket()
+        code = self.gen.generate_activation_code()
+        otp = '123456'
+        license_hash = bcrypt.hashpw(code.encode(), bcrypt.gensalt(rounds=4))
+        token = Fernet(os.environ['WB_SUBSCRIPTION_FERNET_KEY'].encode()).encrypt(code.encode())
+        otp_hash = bcrypt.hashpw(otp.encode(), bcrypt.gensalt(rounds=4))
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE wb_license_key SET activation_hash = %s WHERE id = %s",
+            (license_hash, ticket.license_id.id))
+        self.env.cr.execute(
+            "UPDATE wb_activation_ticket SET encrypted_code = %s, current_otp_hash = %s WHERE id = %s",
+            (token, otp_hash, ticket.id))
+        self.env.invalidate_all()
+        self.assertTrue(self.gen.verify_activation_code(code, ticket.license_id.activation_hash))
+        self.assertTrue(self.gen.verify_otp(otp, ticket.current_otp_hash))
+        self.assertEqual(self.gen.decrypt_code(ticket.encrypted_code), code)

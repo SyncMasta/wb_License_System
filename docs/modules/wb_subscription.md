@@ -192,7 +192,7 @@ issued ───[activate() successful]──► active
                                        │
                                        ├──[payment_in renewal]──► active
                                        │
-                                       ├──[total_overdue_followup > 0]──► grace 
+                                       ├──[total_overdue_followup > 0]──► grace
                                        │                                       │
                                        │                                       └──[payment_in]──► active
                                        │                                       │

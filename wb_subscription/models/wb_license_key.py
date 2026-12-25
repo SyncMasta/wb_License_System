@@ -1934,13 +1934,20 @@ class WbLicenseKey(models.Model):
     def _wb_partner_has_overdue(self):
         """True, wenn der Kunde laut Mahnwesen überfällige Rechnungen hat.
 
-        Odoo 20 hat ``followup_status`` entfernt. ``total_overdue_followup``
-        summiert dieselben Posten, die in 19 einen der beiden Status
-        'with_overdue_invoices' oder 'in_need_of_action' auslösten: offene
-        Forderungen nach Fälligkeit, ohne von Mahnungen ausgenommene Posten.
+        Odoo 20 hat ``followup_status`` entfernt. Maßgeblich ist
+        ``total_overdue_followup``: Summe der überfälligen offenen Posten
+        ohne Mahnsperre. Abweichung zu 19 (bewusst akzeptiert): 19 verrechnete
+        den Saldo aller offenen Posten, auch noch nicht fälliger Gutschriften.
+
+        Forderungen hängen am Handelspartner; die Lizenz kann an einem
+        Ansprechpartner der Firma hängen.
         """
         self.ensure_one()
-        return self.partner_id.total_overdue_followup > 0
+        commercial = self.partner_id.commercial_partner_id
+        if not commercial:
+            return False
+        currency = self.env.company.currency_id
+        return currency.compare_amounts(commercial.total_overdue_followup, 0) > 0
 
     @api.model
     def _cron_update_states(self):

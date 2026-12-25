@@ -891,8 +891,9 @@ class WbLicenseClient(models.AbstractModel):
 
     @api.model
     def _get_server_url(self):
-        return self.env['ir.config_parameter'].sudo().get_str(
-            SERVER_URL_PARAM, DEFAULT_SERVER_URL).rstrip('/')
+        # get_str liefert '' unverändert zurück, get_param fiel dann auf den Default.
+        return (self.env['ir.config_parameter'].sudo().get_str(
+            SERVER_URL_PARAM) or DEFAULT_SERVER_URL).rstrip('/')
 
     @api.model
     def _get_db_uuid(self):

@@ -28,13 +28,14 @@ class TestLicenseGrace(TransactionCase):
         self.startPatcher(patch.object(Key, '_send_template'))
         self.startPatcher(patch.object(Key, '_send_telegram'))
         self.overdue = 0.0
+        # Wie im Mahnwesen hängt der offene Betrag am Handelspartner.
         self.startPatcher(patch.object(
             type(self.env['res.partner']), 'total_overdue_followup',
-            property(lambda _partner: self.overdue)))
+            property(lambda partner: self.overdue if partner == partner.commercial_partner_id else 0.0)))
 
-    def _key(self, state):
+    def _key(self, state, partner=None):
         return self.env['wb.license.key'].create({
-            'product_id': self.product.id, 'partner_id': self.partner.id,
+            'product_id': self.product.id, 'partner_id': (partner or self.partner).id,
             'state': state, 'activated_at': fields.Datetime.now(),
             'valid_from': date(2026, 1, 1), 'valid_to': date(2099, 12, 31),
         })
@@ -62,3 +63,10 @@ class TestLicenseGrace(TransactionCase):
         key = self._key('active')
         self._cron(0.0)
         self.assertEqual(key.state, 'active')
+
+    def test_overdue_of_company_counts_for_contact(self):
+        contact = self.env['res.partner'].create({
+            'name': 'Erika Muster', 'parent_id': self.partner.id})
+        key = self._key('active', partner=contact)
+        self._cron(120.0)
+        self.assertEqual(key.state, 'grace')
