@@ -192,7 +192,7 @@ issued ───[activate() successful]──► active
                                        │
                                        ├──[payment_in renewal]──► active
                                        │
-                                       ├──[followup_status=with_overdue]──► grace
+                                       ├──[total_overdue_followup > 0]──► grace 
                                        │                                       │
                                        │                                       └──[payment_in]──► active
                                        │                                       │
@@ -232,7 +232,7 @@ def action_generate_certificate_pdf(self):
     """Erzeugt PDF-Zertifikat und hängt als attachment an."""
 
 def _compute_grace_status(self):
-    """Leitet state=grace ab aus partner.followup_status."""
+    """Leitet state=grace ab aus partner.total_overdue_followup."""
 
 def _notify_state_change(self, old_state, new_state):
     """Triggert passendes Mail-Template bei State-Änderung."""

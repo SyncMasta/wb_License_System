@@ -242,7 +242,7 @@ class WbLicenseKey(models.Model):
     grace_until = fields.Date(
         compute='_compute_grace_until',
         store=True,
-        help="Abgeleitet aus partner.followup_status. Nur bei state='grace' relevant.",
+        help="Abgeleitet aus der Mahnstufe des Kunden. Nur bei state='grace' relevant.",
     )
     last_renewal_date = fields.Date()
 
@@ -464,7 +464,7 @@ class WbLicenseKey(models.Model):
             return positive_domain
         return ['!'] + ['&', '&'] + positive_domain
 
-    @api.depends('partner_id', 'partner_id.followup_status', 'state')
+    @api.depends('partner_id', 'state')
     def _compute_grace_until(self):
         """Leitet grace_until aus Odoo account_followup-Daten ab.
 
@@ -1935,17 +1935,17 @@ class WbLicenseKey(models.Model):
     def _wb_partner_has_overdue(self):
         """True, wenn der Kunde laut Mahnwesen überfällige Rechnungen hat.
 
-        Beide Mahnstatus mit Überfälligkeit zählen: 'with_overdue_invoices'
-        (nächste Mahnung noch nicht fällig) und 'in_need_of_action' (Mahnung
-        jetzt fällig, der dringendere Fall). Bis 19.0.2.18.4 zählte nur der
-        erste, die Lizenz blieb im dringenderen Fall aktiv.
+        Odoo 20 hat ``followup_status`` entfernt. ``total_overdue_followup``
+        summiert dieselben Posten, die in 19 einen der beiden Status
+        'with_overdue_invoices' oder 'in_need_of_action' auslösten: offene
+        Forderungen nach Fälligkeit, ohne von Mahnungen ausgenommene Posten.
         """
         self.ensure_one()
-        return self.partner_id.followup_status in ('in_need_of_action', 'with_overdue_invoices')
+        return self.partner_id.total_overdue_followup > 0
 
     @api.model
     def _cron_update_states(self):
-        """Täglicher State-Übergang basierend auf Datum + followup_status.
+        """Täglicher State-Übergang basierend auf Datum + Mahnwesen.
 
         Lizenzen werden:
         - 'active' → 'grace': wenn der Kunde überfällige Rechnungen hat

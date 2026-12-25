@@ -1,9 +1,7 @@
-"""Zustandswechsel active/grace nach Mahnstatus des Kunden (_cron_update_states).
+"""Zustandswechsel active/grace nach Mahnwesen des Kunden (_cron_update_states).
 
-Jede überfällige Rechnung führt in die Gnadenfrist, auch wenn die Mahnung
-gerade fällig ist (followup_status 'in_need_of_action'). Bis 19.0.2.18.4
-löste nur 'with_overdue_invoices' die Gnadenfrist aus; im dringendsten Fall
-blieb die Lizenz aktiv oder sprang aus grace zurück auf active.
+Jede überfällige Rechnung führt in die Gnadenfrist. Odoo 20 kennt
+``followup_status`` nicht mehr; maßgeblich ist ``total_overdue_followup``.
 """
 from datetime import date
 from unittest.mock import patch
@@ -29,10 +27,10 @@ class TestLicenseGrace(TransactionCase):
         Key = type(self.env['wb.license.key'])
         self.startPatcher(patch.object(Key, '_send_template'))
         self.startPatcher(patch.object(Key, '_send_telegram'))
-        self.status = 'no_action_needed'
+        self.overdue = 0.0
         self.startPatcher(patch.object(
-            type(self.env['res.partner']), 'followup_status',
-            property(lambda _partner: self.status)))
+            type(self.env['res.partner']), 'total_overdue_followup',
+            property(lambda _partner: self.overdue)))
 
     def _key(self, state):
         return self.env['wb.license.key'].create({
@@ -41,31 +39,26 @@ class TestLicenseGrace(TransactionCase):
             'valid_from': date(2026, 1, 1), 'valid_to': date(2099, 12, 31),
         })
 
-    def _cron(self, status):
-        self.status = status
+    def _cron(self, overdue):
+        self.overdue = overdue
         self.env['wb.license.key']._cron_update_states()
 
-    def test_due_reminder_starts_grace(self):
+    def test_overdue_starts_grace(self):
         key = self._key('active')
-        self._cron('in_need_of_action')
+        self._cron(120.0)
         self.assertEqual(key.state, 'grace')
 
-    def test_overdue_waiting_for_next_reminder_starts_grace(self):
-        key = self._key('active')
-        self._cron('with_overdue_invoices')
-        self.assertEqual(key.state, 'grace')
-
-    def test_grace_stays_while_reminder_is_due(self):
+    def test_grace_stays_while_overdue(self):
         key = self._key('grace')
-        self._cron('in_need_of_action')
+        self._cron(120.0)
         self.assertEqual(key.state, 'grace')
 
     def test_grace_ends_when_nothing_is_overdue(self):
         key = self._key('grace')
-        self._cron('no_action_needed')
+        self._cron(0.0)
         self.assertEqual(key.state, 'active')
 
     def test_active_stays_without_overdue(self):
         key = self._key('active')
-        self._cron('no_action_needed')
+        self._cron(0.0)
         self.assertEqual(key.state, 'active')

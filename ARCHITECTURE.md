@@ -456,7 +456,7 @@ state                    Selection:
 # --- Laufzeit ---
 valid_from               Date      required
 valid_to                 Date      required
-grace_until              Date      computed aus partner.followup_status
+grace_until              Date      computed aus partner.followup_line_id
                                    + letzte Mahnstufe mit delay
                                    # Bleibt leer wenn Rechnung bezahlt
 last_renewal_date        Date
@@ -851,11 +851,10 @@ sale.order → account.move (Rechnung)
        Bei Überfälligkeit → Odoo automatic:
                 │
                 ▼
-       partner.followup_status
+       partner.total_overdue_followup  (Odoo 20; in 19: followup_status)
                 │
-                ├─ 'no_action_needed'      → Lizenz: active
-                ├─ 'in_need_of_action'     → Lizenz: active (Zahlungserinnerung läuft)
-                └─ 'with_overdue_invoices' → Lizenz: grace startet
+                ├─ 0   → Lizenz: active
+                └─ > 0 → Lizenz: grace startet (jede überfällige Rechnung)
                         │
                         ▼
                 Letzte Mahnstufe erreicht
@@ -903,12 +902,10 @@ Stufe-3 Deadline + z.B. 7 weitere Tage (auch in Odoo konfigurierbar):
 def _compute_grace_status(self):
     for license in self:
         partner = license.partner_id
-        if partner.followup_status == 'no_action_needed':
-            license.state = 'active'  # nothing to do
-        elif partner.followup_status == 'in_need_of_action':
-            license.state = 'active'  # Mahnung läuft, aber noch kein Grace
-        elif partner.followup_status == 'with_overdue_invoices':
-            # letzte Mahnstufe erreicht, Lizenz in Grace
+        if partner.total_overdue_followup <= 0:
+            license.state = 'active'  # nichts überfällig
+        else:
+            # überfällige Rechnung, Lizenz in Grace
             license.state = 'grace'
             # grace_until: aus letzter followup.line + delay
             last_line = partner.followup_line_id  # aktuelle Stufe
