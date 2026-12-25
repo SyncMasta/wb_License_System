@@ -262,8 +262,12 @@ Beispiel auf my.wissen-beratung.de (Stand 26.11.2026): Produkt „WB VoIP“
 
 Auf s02 sind die Module Verknüpfungen auf den Git-Checkout
 `/opt/odoo19/src/wb_License_System`; ein Cron (alle 5 min,
-`odoo-deploy auto`) zieht `main` und aktualisiert geänderte Module. Ein Merge
-nach `main` ist damit ein Produktions-Deploy.
+`odoo-deploy auto`) zieht den Standard-Branch `19.0` und aktualisiert geänderte
+Module. Ein Merge nach `19.0` ist damit ein Produktions-Deploy.
+
+Branches wie bei odoo/odoo: je Odoo-Hauptversion ein Branch (`19.0`, später
+`20.0`), Fix- und Feature-Branches kurzlebig. Jeder ausgelieferte Stand bekommt
+einen Tag `<modul>-<version>`, z. B. `wb_subscription-19.0.2.18.4`.
 
 ---
 
