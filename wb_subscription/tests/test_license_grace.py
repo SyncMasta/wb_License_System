@@ -5,7 +5,8 @@ gerade fällig ist (followup_status 'in_need_of_action'). Bis 19.0.2.18.4
 löste nur 'with_overdue_invoices' die Gnadenfrist aus; im dringendsten Fall
 blieb die Lizenz aktiv oder sprang aus grace zurück auf active.
 """
-from datetime import date
+from datetime import date, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo import fields
@@ -30,13 +31,18 @@ class TestLicenseGrace(TransactionCase):
         self.startPatcher(patch.object(Key, '_send_template'))
         self.startPatcher(patch.object(Key, '_send_telegram'))
         self.status = 'no_action_needed'
-        self.startPatcher(patch.object(
-            type(self.env['res.partner']), 'followup_status',
-            property(lambda _partner: self.status)))
+        # Wie im Mahnwesen hängen Mahnstatus und Mahnstufe am Handelspartner.
+        Partner = type(self.env['res.partner'])
+        self.startPatcher(patch.object(Partner, 'followup_status', property(
+            lambda partner: self.status if partner == partner.commercial_partner_id
+            else 'no_action_needed')))
+        self.startPatcher(patch.object(Partner, 'followup_line_id', property(
+            lambda partner: SimpleNamespace(delay=30) if partner == partner.commercial_partner_id
+            else False)))
 
-    def _key(self, state):
+    def _key(self, state, partner=None):
         return self.env['wb.license.key'].create({
-            'product_id': self.product.id, 'partner_id': self.partner.id,
+            'product_id': self.product.id, 'partner_id': (partner or self.partner).id,
             'state': state, 'activated_at': fields.Datetime.now(),
             'valid_from': date(2026, 1, 1), 'valid_to': date(2099, 12, 31),
         })
@@ -69,3 +75,11 @@ class TestLicenseGrace(TransactionCase):
         key = self._key('active')
         self._cron('no_action_needed')
         self.assertEqual(key.state, 'active')
+
+    def test_overdue_of_company_counts_for_contact(self):
+        contact = self.env['res.partner'].create({
+            'name': 'Erika Muster', 'parent_id': self.partner.id})
+        key = self._key('active', partner=contact)
+        self._cron('with_overdue_invoices')
+        self.assertEqual(key.state, 'grace')
+        self.assertEqual(key.grace_until, fields.Date.today() + timedelta(days=30))

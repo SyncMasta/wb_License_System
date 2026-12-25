@@ -242,7 +242,7 @@ class WbLicenseKey(models.Model):
     grace_until = fields.Date(
         compute='_compute_grace_until',
         store=True,
-        help="Abgeleitet aus partner.followup_status. Nur bei state='grace' relevant.",
+        help="Abgeleitet aus dem Mahnstatus des Handelspartners. Nur bei state='grace' relevant.",
     )
     last_renewal_date = fields.Date()
 
@@ -464,16 +464,17 @@ class WbLicenseKey(models.Model):
             return positive_domain
         return ['!'] + ['&', '&'] + positive_domain
 
-    @api.depends('partner_id', 'partner_id.followup_status', 'state')
+    @api.depends('partner_id.commercial_partner_id.followup_status', 'state')
     def _compute_grace_until(self):
         """Leitet grace_until aus Odoo account_followup-Daten ab.
 
         Siehe ARCHITECTURE.md 8.1: wenn letzte Mahnstufe erreicht ist,
         startet die Grace-Period, und grace_until = heute + delay aus
-        aktueller followup_line.
+        aktueller followup_line. Die Mahnstufe hängt am Handelspartner,
+        siehe _wb_partner_has_overdue.
         """
         for rec in self:
-            partner = rec.partner_id
+            partner = rec.partner_id.commercial_partner_id
             if not partner or rec.state != 'grace':
                 rec.grace_until = False
                 continue
@@ -1939,9 +1940,14 @@ class WbLicenseKey(models.Model):
         (nächste Mahnung noch nicht fällig) und 'in_need_of_action' (Mahnung
         jetzt fällig, der dringendere Fall). Bis 19.0.2.18.4 zählte nur der
         erste, die Lizenz blieb im dringenderen Fall aktiv.
+
+        Gelesen wird am Handelspartner: Das Mahnwesen bucht offene Posten
+        auf die Firma, ein Ansprechpartner hat selbst keine. Bis 19.0.2.18.5
+        blieb eine Lizenz an einem Ansprechpartner deshalb immer aktiv.
         """
         self.ensure_one()
-        return self.partner_id.followup_status in ('in_need_of_action', 'with_overdue_invoices')
+        status = self.partner_id.commercial_partner_id.followup_status
+        return status in ('in_need_of_action', 'with_overdue_invoices')
 
     @api.model
     def _cron_update_states(self):
