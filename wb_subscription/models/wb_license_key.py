@@ -1936,7 +1936,7 @@ class WbLicenseKey(models.Model):
 
         Odoo 20 hat ``followup_status`` entfernt. Maßgeblich ist
         ``total_overdue_followup``: Summe der überfälligen offenen Posten
-        ohne Mahnsperre. Abweichung zu 19 (bewusst akzeptiert): 19 verrechnete
+        ohne Mahnsperre. Abweichung zu 19: 19 verrechnete
         den Saldo aller offenen Posten, auch noch nicht fälliger Gutschriften.
 
         Forderungen hängen am Handelspartner; die Lizenz kann an einem
