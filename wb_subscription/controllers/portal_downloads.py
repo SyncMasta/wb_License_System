@@ -145,12 +145,12 @@ class WbPortalDownloads(CustomerPortal):
     def portal_license_releases(self, license_id, **kw):
         license = self._resolve_license(license_id)
         if not license:
-            return request.not_found()
+            raise request.not_found()
 
         tmpl = license.product_id.product_tmpl_id
         releases = _published_releases(tmpl)
         if not releases:
-            return request.not_found()
+            raise request.not_found()
 
         return request.render('wb_subscription.portal_license_releases', {
             'license': license,
@@ -164,15 +164,15 @@ class WbPortalDownloads(CustomerPortal):
     def portal_download_release(self, license_id, release_id, **kw):
         license = self._resolve_license(license_id)
         if not license:
-            return request.not_found()
+            raise request.not_found()
 
         release = request.env['wb.product.release'].sudo().browse(release_id)
         if not release.exists():
-            return request.not_found()
+            raise request.not_found()
         if release.product_tmpl_id != license.product_id.product_tmpl_id:
-            return request.not_found()
+            raise request.not_found()
         if release.state != 'published' or not release.attachment_id:
-            return request.not_found()
+            raise request.not_found()
 
         request.env['wb.license.event'].sudo().log_event(
             license, 'download',
