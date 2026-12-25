@@ -193,7 +193,8 @@ class WbPortalDownloads(CustomerPortal):
             or attachment.name
             or f"{license.product_code or 'module'}-{release.version}.tar.gz"
         )
-        raw = attachment.raw or b''
+        # Odoo 20: raw ist ein BinaryValue (leer: EMPTY_BINARY), Inhalt ueber .content.
+        raw = attachment.raw.content
         return request.make_response(
             raw,
             headers=[

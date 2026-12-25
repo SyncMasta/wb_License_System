@@ -247,14 +247,14 @@ class TestSubscriptionPromote(TransactionCase):
             'notified_activation_7d_at': fields.Datetime.now() - timedelta(days=300),
             'notified_activation_30d_at': fields.Datetime.now() - timedelta(days=280),
         })
-        old_hash = existing.activation_hash
+        old_hash = existing.activation_hash.content
 
         with patch.object(type(existing), '_send_template') as send:
             order._wb_issue_license_keys()
         existing.invalidate_recordset()
         self.assertEqual(existing.state, 'issued')
         self.assertGreater(existing.valid_to, date(2025, 12, 31))
-        self.assertNotEqual(existing.activation_hash, old_hash)
+        self.assertNotEqual(existing.activation_hash.content, old_hash)
         self.assertGreater(existing.activation_expires_at,
                            fields.Datetime.now() + timedelta(days=89))
         self.assertFalse(existing.notified_activation_7d_at)
@@ -277,10 +277,10 @@ class TestSubscriptionPromote(TransactionCase):
         self.assertTrue(self.gen.verify_activation_code(new_code, existing.activation_hash))
 
         # Zweite Zahlung im selben Jahr: kein weiterer Code, kein Ticket.
-        hash_after = existing.activation_hash
+        hash_after = existing.activation_hash.content
         order._wb_issue_license_keys()
         existing.invalidate_recordset()
-        self.assertEqual(existing.activation_hash, hash_after)
+        self.assertEqual(existing.activation_hash.content, hash_after)
         self.assertEqual(Ticket.search_count([('license_id', '=', existing.id)]), 2)
 
         # Erinnerungen beginnen mit dem neuen Fenster von vorn, auch wenn der
@@ -308,14 +308,14 @@ class TestSubscriptionPromote(TransactionCase):
             'activation_hash': self.gen.hash_activation_code(old_code),
             'activation_expires_at': fields.Datetime.now() - timedelta(days=1),
         })
-        old_hash, old_expires = key.activation_hash, key.activation_expires_at
+        old_hash, old_expires = key.activation_hash.content, key.activation_expires_at
         Gen = type(self.env['wb.key.generator'])
         with patch.object(Gen, 'encrypt_code', side_effect=RuntimeError('kein Fernet-Schluessel')), \
                 self.assertRaises(RuntimeError):
             key._wb_reissue_activation_code()
         key.invalidate_recordset()
         old_ticket.invalidate_recordset()
-        self.assertEqual(key.activation_hash, old_hash)
+        self.assertEqual(key.activation_hash.content, old_hash)
         self.assertEqual(key.activation_expires_at, old_expires)
         self.assertEqual(old_ticket.state, 'pending')
         self.assertTrue(old_ticket.encrypted_code)
