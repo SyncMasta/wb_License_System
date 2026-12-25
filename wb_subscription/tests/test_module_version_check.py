@@ -82,7 +82,7 @@ class TestModuleVersionCheck(TransactionCase):
                 'name': f'wb_test_module-{version}.tar.gz',
                 'res_model': 'wb.product.release',
                 'res_id': release.id,
-                'datas': b'ZmFrZQ==',
+                'raw': b'fake',
             })
             release.attachment_id = attachment.id
         if set_current:
@@ -151,7 +151,7 @@ class TestModuleVersionCheck(TransactionCase):
             'name': 'fake.tar.gz',
             'res_model': 'wb.product.release',
             'res_id': release.id,
-            'datas': b'ZmFrZQ==',
+            'raw': b'fake',
         })
         release.attachment_id = attachment.id
         release.action_set_current()

@@ -217,7 +217,8 @@ class WbProductRelease(models.Model):
             'name': filename,
             'res_model': 'wb.product.release',
             'res_id': release.id,
-            'datas': file_b64,
+            # Odoo 20: ir.attachment.datas entfaellt, Inhalt als Rohbytes.
+            'raw': base64.b64decode(file_b64),
         })
         release.attachment_id = attachment
         if set_current:

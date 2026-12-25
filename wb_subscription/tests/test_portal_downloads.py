@@ -14,7 +14,6 @@ Deckt:
 * Release eines anderen Produkts → 404 beim Stream
 """
 
-import base64
 import os
 from datetime import timedelta
 
@@ -59,7 +58,7 @@ class TestPortalDownloads(HttpCase):
             'name': cls.release_v1.filename,
             'res_model': 'wb.product.release',
             'res_id': cls.release_v1.id,
-            'datas': base64.b64encode(cls.tarball_payload_v1),
+            'raw': cls.tarball_payload_v1,
         })
         cls.release_v1.attachment_id = cls.attachment_v1.id
 
@@ -73,7 +72,7 @@ class TestPortalDownloads(HttpCase):
             'name': cls.release_v2.filename,
             'res_model': 'wb.product.release',
             'res_id': cls.release_v2.id,
-            'datas': base64.b64encode(cls.tarball_payload_v2),
+            'raw': cls.tarball_payload_v2,
         })
         cls.release_v2.attachment_id = cls.attachment_v2.id
         cls.release_v2.action_set_current()
@@ -214,7 +213,7 @@ class TestPortalDownloads(HttpCase):
             'name': 'other.tar.gz',
             'res_model': 'wb.product.release',
             'res_id': other_release.id,
-            'datas': b'ZmFrZQ==',
+            'raw': b'fake',
         })
         other_release.attachment_id = attachment.id
 

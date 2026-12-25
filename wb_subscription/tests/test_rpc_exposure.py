@@ -64,7 +64,7 @@ class TestRpcExposure(TransactionCase):
         cls.product_template = cls.env['product.template'].create({
             'name': 'AUDIT Lizenz-Produkt',
             'wb_is_license_product': True,
-            'wb_technical_code': 'AUDIT',
+            'wb_technical_code': 'AUDT',
             'wb_module_technical_name': 'wb_audit_module',
             'wb_instance_limit': 1,
             'wb_activation_grace_days': 90,

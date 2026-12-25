@@ -9,7 +9,6 @@ Sicherheits-Kritisch:
 - Activation-Code darf NIEMALS geloggt werden.
 """
 
-import base64
 import hashlib
 import hmac as py_hmac
 import html
@@ -1407,7 +1406,7 @@ class WbLicenseKey(models.Model):
         attachment = self.env['ir.attachment'].sudo().create({
             'name': filename,
             'type': 'binary',
-            'datas': base64.b64encode(pdf_content),
+            'raw': pdf_content,
             'res_model': 'wb.license.key',
             'res_id': self.id,
             'mimetype': 'application/pdf',
