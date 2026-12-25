@@ -83,3 +83,10 @@ class TestLicenseGrace(TransactionCase):
         self._cron('with_overdue_invoices')
         self.assertEqual(key.state, 'grace')
         self.assertEqual(key.grace_until, fields.Date.today() + timedelta(days=30))
+
+    def test_contact_stays_active_without_overdue_of_company(self):
+        contact = self.env['res.partner'].create({
+            'name': 'Erika Muster', 'parent_id': self.partner.id})
+        key = self._key('active', partner=contact)
+        self._cron('no_action_needed')
+        self.assertEqual(key.state, 'active')
