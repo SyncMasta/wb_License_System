@@ -27,3 +27,4 @@ from . import test_invoice_policy
 from . import test_subscription_period_payment
 from . import test_rpc_exposure
 from . import test_certificate_no_key
+from . import test_license_grace

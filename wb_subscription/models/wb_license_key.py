@@ -1932,13 +1932,25 @@ class WbLicenseKey(models.Model):
         sub = self._wb_running_subscription()
         return bool(sub) and today <= self._wb_abo_zahlfrist(sub)
 
+    def _wb_partner_has_overdue(self):
+        """True, wenn der Kunde laut Mahnwesen überfällige Rechnungen hat.
+
+        Beide Mahnstatus mit Überfälligkeit zählen: 'with_overdue_invoices'
+        (nächste Mahnung noch nicht fällig) und 'in_need_of_action' (Mahnung
+        jetzt fällig, der dringendere Fall). Bis 19.0.2.18.4 zählte nur der
+        erste, die Lizenz blieb im dringenderen Fall aktiv.
+        """
+        self.ensure_one()
+        return self.partner_id.followup_status in ('in_need_of_action', 'with_overdue_invoices')
+
     @api.model
     def _cron_update_states(self):
         """Täglicher State-Übergang basierend auf Datum + followup_status.
 
         Lizenzen werden:
-        - 'active' → 'grace': wenn partner.followup_status == 'with_overdue_invoices'
-        - 'grace' → 'active': wenn followup_status zurück auf 'no_action_needed'
+        - 'active' → 'grace': wenn der Kunde überfällige Rechnungen hat
+          (_wb_partner_has_overdue)
+        - 'grace' → 'active': wenn nichts mehr überfällig ist
         - 'grace' → 'expired': wenn grace_until überschritten
         - 'trial' → 'expired': wenn valid_to überschritten
 
@@ -1956,8 +1968,7 @@ class WbLicenseKey(models.Model):
         for rec in candidates:
             old_state = rec.state
             new_state = old_state
-            partner = rec.partner_id
-            followup_status = getattr(partner, 'followup_status', False)
+            overdue = rec._wb_partner_has_overdue()
 
             if rec.state == 'trial':
                 if rec.valid_to and rec.valid_to < today:
@@ -1968,12 +1979,12 @@ class WbLicenseKey(models.Model):
                     # Abo laeuft, Rechnung der neuen Periode noch in der
                     # Zahlfrist + Kulanz: bleibt aktiv, keine Mails (#105)
                     continue
-                if followup_status == 'with_overdue_invoices':
+                if overdue:
                     new_state = 'grace'
                 elif rec.valid_to and rec.valid_to < today:
                     new_state = 'expired'
             elif rec.state == 'grace':
-                if followup_status in ('no_action_needed', 'in_need_of_action'):
+                if not overdue:
                     new_state = 'active'
                 elif rec.grace_until and rec.grace_until < today:
                     new_state = 'expired'
