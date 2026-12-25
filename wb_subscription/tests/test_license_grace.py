@@ -3,7 +3,8 @@
 Jede überfällige Rechnung führt in die Gnadenfrist. Odoo 20 kennt
 ``followup_status`` nicht mehr; maßgeblich ist ``total_overdue_followup``.
 """
-from datetime import date
+from datetime import date, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo import fields
@@ -32,6 +33,10 @@ class TestLicenseGrace(TransactionCase):
         self.startPatcher(patch.object(
             type(self.env['res.partner']), 'total_overdue_followup',
             property(lambda partner: self.overdue if partner == partner.commercial_partner_id else 0.0)))
+        self.startPatcher(patch.object(
+            type(self.env['res.partner']), 'followup_line_id',
+            property(lambda partner: SimpleNamespace(delay=30) if partner == partner.commercial_partner_id
+                     else False)))
 
     def _key(self, state, partner=None):
         return self.env['wb.license.key'].create({
@@ -70,3 +75,4 @@ class TestLicenseGrace(TransactionCase):
         key = self._key('active', partner=contact)
         self._cron(120.0)
         self.assertEqual(key.state, 'grace')
+        self.assertEqual(key.grace_until, fields.Date.today() + timedelta(days=30))

@@ -463,16 +463,17 @@ class WbLicenseKey(models.Model):
             return positive_domain
         return ['!'] + ['&', '&'] + positive_domain
 
-    @api.depends('partner_id', 'state')
+    @api.depends('partner_id.commercial_partner_id', 'state')
     def _compute_grace_until(self):
         """Leitet grace_until aus Odoo account_followup-Daten ab.
 
         Siehe ARCHITECTURE.md 8.1: wenn letzte Mahnstufe erreicht ist,
         startet die Grace-Period, und grace_until = heute + delay aus
-        aktueller followup_line.
+        aktueller followup_line. Die Mahnstufe hängt am Handelspartner,
+        siehe _wb_partner_has_overdue.
         """
         for rec in self:
-            partner = rec.partner_id
+            partner = rec.partner_id.commercial_partner_id
             if not partner or rec.state != 'grace':
                 rec.grace_until = False
                 continue
