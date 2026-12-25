@@ -79,7 +79,7 @@ class _TrialHttpBase(_PaketSetup):
     def setUp(self):
         super().setUp()
         # Alle Tests kommen von 127.0.0.1: IP-Limit hier großzügig, eigener Test unten.
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.rate_limit_trial_ip', '1000/3600')
 
     def _post(self, endpoint, _headers=None, **params):
@@ -222,7 +222,7 @@ class TestTrialEndpoint(_TrialHttpBase, HttpCase):
         self.assertEqual(res['key'], trial.license_id.name)
 
     def test_configured_review_domain(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.trial_review_email_domains', 'beispiel-wegwerf.de, x.org')
         res = self._trial(contact_email='a@beispiel-wegwerf.de')
         self.assertEqual(res['status'], 'pending')
@@ -250,7 +250,7 @@ class TestTrialEndpoint(_TrialHttpBase, HttpCase):
         self.assertEqual(self._trial(contact_email='wer@mailinator.com'), {'error': 'TRIAL_NOT_AVAILABLE'})
 
     def test_ip_rate_limit(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.rate_limit_trial_ip', '1/3600')
         self.assertEqual(self._trial()['status'], 'ok')
         res = self._trial(contact_email='b@b.example.com', domain='https://b.example.com', db_uuid=UUID_B)

@@ -212,8 +212,8 @@ class TestRpcExposure(TransactionCase):
         notifier = self._own_notifier()
         token = '123456:GEHEIMER-TEST-TOKEN'
         icp = self.env['ir.config_parameter'].sudo()
-        icp.set_param(wb_telegram_notifier.TELEGRAM_TOKEN_PARAM, token)
-        icp.set_param(wb_telegram_notifier.TELEGRAM_CHAT_ID_PARAM, '42')
+        icp.set_str(wb_telegram_notifier.TELEGRAM_TOKEN_PARAM, token)
+        icp.set_str(wb_telegram_notifier.TELEGRAM_CHAT_ID_PARAM, '42')
         error = requests.ConnectionError(
             f"Max retries exceeded with url: /bot{token}/sendMessage")
         with patch.object(wb_telegram_notifier.requests, 'post', side_effect=error), \

@@ -143,7 +143,7 @@ class TestTrialSecurity(_TrialHttpBase, HttpCase):
         return self._post('/api/wb_subscription/order', _headers={'X-API-Key': api_key}, **params)
 
     def test_order_requires_variant_and_api_key(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.webshop_api_key', 'geheim-123')
         self.assertEqual(self._order(api_key='falsch'), {'error': 'UNAUTHORIZED'})
         self.assertEqual(self._order(), {'error': 'AMBIGUOUS_PRODUCT'})
@@ -160,7 +160,7 @@ class TestTrialSecurity(_TrialHttpBase, HttpCase):
 
     def test_order_uses_variant_price(self):
         """Paketpreis der Variante (Grundpreis + Aufpreis), nicht der Grundpreis."""
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.webshop_api_key', 'geheim-123')
         self.tmpl.list_price = 29.0
         team_ptav = self.variants['Team'].product_template_attribute_value_ids
@@ -171,7 +171,7 @@ class TestTrialSecurity(_TrialHttpBase, HttpCase):
         self.assertEqual(line.name, self.variants['Team'].display_name)
 
     def test_order_partner_match_is_exact(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.webshop_api_key', 'geheim-123')
         kunde = self.env['res.partner'].create({'name': 'K', 'email': 'besteller@kunde.example.com'})
         res = self._order(product_id=self.variants['Team'].id)
@@ -227,16 +227,16 @@ class TestTrialRetention(_PaketSetup, TransactionCase):
         self.assertEqual(konvertiert.contact_name, 'Erika Muster')
 
     def test_retention_configurable(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_trial_ip_days', '0')
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_trial_contact_days', '200')
         rec = self._request(100)
         self.env['wb.license.trial.request']._cron_apply_retention()
         # IP-Stufe abgeschaltet, Kontaktfrist noch nicht erreicht
         self.assertEqual(rec.ip_address, '203.0.113.9')
         self.assertEqual(rec.contact_name, 'Erika Muster')
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_trial_contact_days', '30')
         self.env['wb.license.trial.request']._cron_apply_retention()
         self.assertNotEqual(rec.contact_name, 'Erika Muster')

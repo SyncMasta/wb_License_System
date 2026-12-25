@@ -43,7 +43,7 @@ def _check_rate_limit(bucket_prefix, endpoint, default_max, default_window):
     Returns True if allowed, False if exceeded.
     """
     icp = request.env['ir.config_parameter'].sudo()
-    raw = icp.get_param(f'wb_subscription.rate_limit_{endpoint}')
+    raw = icp.get_str(f'wb_subscription.rate_limit_{endpoint}')
     max_count, window_seconds = default_max, default_window
     if raw:
         try:
@@ -156,11 +156,11 @@ class ApiLicenseController(http.Controller):
         if latest_module_version and latest_module_version != module_version:
             if product_tmpl.wb_has_downloadable_tarball:
                 base_url = (request.env['ir.config_parameter'].sudo()
-                            .get_param('web.base.url') or '').rstrip('/')
+                            .get_str('web.base.url') or '').rstrip('/')
                 if base_url:
                     download_url = f'{base_url}/my/downloads/{license.id}'
             if not download_url:
-                download_url = request.env['ir.config_parameter'].sudo().get_param(
+                download_url = request.env['ir.config_parameter'].sudo().get_str(
                     'wb_subscription.download_portal_url') or None
 
         response = {

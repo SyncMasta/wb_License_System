@@ -549,9 +549,9 @@ class WbLicenseInstall(models.Model):
         """
         self.env.flush_all()
 
-        tage = int(self.env['ir.config_parameter'].sudo().get_param(
+        tage = self.env['ir.config_parameter'].sudo().get_int(
             'wb_subscription.retention_install_pii_days',
-            self.RETENTION_PII_DAYS_DEFAULT) or 0)
+            self.RETENTION_PII_DAYS_DEFAULT)
         if tage <= 0:
             return
 

@@ -136,7 +136,7 @@ class WbRateLimitEntry(models.Model):
         Format: "<max>/<window>/<scope>" z.B. "5/3600/ip" oder "1/86400/email".
         Fallback auf defaults wenn Parameter fehlt oder ungültig.
         """
-        raw = self.env['ir.config_parameter'].sudo().get_param(param_name)
+        raw = self.env['ir.config_parameter'].sudo().get_str(param_name)
         if not raw:
             return default_max, default_window
         try:

@@ -73,8 +73,8 @@ class TestCertificateNoKey(HttpCase):
         super().setUp()
         # Ohne reCAPTCHA-Keys rendert die Route das Ergebnis direkt.
         icp = self.env['ir.config_parameter'].sudo()
-        icp.set_param('wb_subscription.recaptcha_site_key', False)
-        icp.set_param('wb_subscription.recaptcha_secret_key', False)
+        icp.set_str('wb_subscription.recaptcha_site_key', False)
+        icp.set_str('wb_subscription.recaptcha_secret_key', False)
 
     # ------------------------------------------------ Token-Format
 

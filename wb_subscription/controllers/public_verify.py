@@ -43,8 +43,8 @@ def _rate_limit_check():
 
 def _get_recaptcha_keys():
     icp = request.env['ir.config_parameter'].sudo()
-    site_key = icp.get_param('wb_subscription.recaptcha_site_key') or ''
-    secret_key = icp.get_param('wb_subscription.recaptcha_secret_key') or ''
+    site_key = icp.get_str('wb_subscription.recaptcha_site_key') or ''
+    secret_key = icp.get_str('wb_subscription.recaptcha_secret_key') or ''
     return site_key, secret_key
 
 

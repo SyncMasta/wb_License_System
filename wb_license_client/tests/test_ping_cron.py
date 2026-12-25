@@ -34,7 +34,7 @@ class TestPingCron(TransactionCase):
 
     def test_ping_ergebnis_bleibt_auch_bei_gesperrtem_cron(self):
         """Pings laufen durch, auch wenn der Cron-Datensatz gesperrt wäre."""
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_license_client.key_PCRN', 'WB-PCRN-abc12345AB')
         with patch.object(self.env.registry['wb.license.client'], '_do_request',
                           return_value=({'state': 'active', 'valid_to': '2030-12-31'}, 200)), \

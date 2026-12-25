@@ -1386,7 +1386,7 @@ class WbLicenseKey(models.Model):
         Anlegen und spätestens in action_generate_certificate_pdf vergeben.
         """
         self.ensure_one()
-        base = self.env['ir.config_parameter'].sudo().get_param(
+        base = self.env['ir.config_parameter'].sudo().get_str(
             'web.base.url') or 'https://my.wissen-beratung.de'
         return f"{base.rstrip('/')}/license/verify/{self.verify_token or ''}"
 

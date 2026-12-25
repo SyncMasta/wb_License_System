@@ -73,7 +73,7 @@ def get_enforcement_mode():
     Fehlt der Parameter oder steht Unsinn darin, gilt der strengste Modus:
     ein Tippfehler darf die Pflicht nicht still abschalten.
     """
-    raw = (request.env['ir.config_parameter'].sudo().get_param(
+    raw = (request.env['ir.config_parameter'].sudo().get_str(
         ENFORCEMENT_PARAM) or '').strip().lower()
     return raw if raw in ('off', 'optional', 'required') else DEFAULT_ENFORCEMENT
 

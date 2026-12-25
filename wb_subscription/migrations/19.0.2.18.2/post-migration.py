@@ -11,7 +11,7 @@
    Anzahl: keine Keys, Domains oder Namen.
 
 Idempotent. Rueckweg: in der Odoo-Shell
-``env['ir.config_parameter'].sudo().set_param('wb_subscription.hmac_enforcement', 'optional')``.
+``env['ir.config_parameter'].sudo().set_str('wb_subscription.hmac_enforcement', 'optional')``.
 """
 
 import logging
@@ -29,8 +29,8 @@ def migrate(cr, version):
         return
     env = api.Environment(cr, SUPERUSER_ID, {})
     icp = env['ir.config_parameter']
-    previous = (icp.get_param(ENFORCEMENT_PARAM) or '').strip().lower() or '(nicht gesetzt)'
-    icp.set_param(ENFORCEMENT_PARAM, 'required')
+    previous = (icp.get_str(ENFORCEMENT_PARAM) or '').strip().lower() or '(nicht gesetzt)'
+    icp.set_str(ENFORCEMENT_PARAM, 'required')
     _logger.info(
         "[wb_subscription] Migration 19.0.2.18.2: %s von %s auf required gesetzt.",
         ENFORCEMENT_PARAM, previous)

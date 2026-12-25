@@ -158,7 +158,7 @@ class WbKeyGenerator(models.AbstractModel):
         key = os.environ.get('WB_SUBSCRIPTION_FERNET_KEY')
         if key:
             return key.encode('utf-8')
-        key = self.env['ir.config_parameter'].sudo().get_param(
+        key = self.env['ir.config_parameter'].sudo().get_str(
             'wb_subscription.fernet_key')
         if not key:
             raise UserError(_(

@@ -23,7 +23,7 @@ class TestPingBackoff(TransactionCase):
         modul._PING_SPERRE.clear()
         self.addCleanup(modul._PING_SPERRE.clear)
         self.client = self.env['wb.license.client']
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_license_client.key_BKOF', 'WB-BKOF-abc12345AB')
         self.info = self.client._get_or_create_info('BKOF')
         # Letzter Erfolg vor 2 Tagen: Cache ist älter als 24 h, ein Ping ist fällig

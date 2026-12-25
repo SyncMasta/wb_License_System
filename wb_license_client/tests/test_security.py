@@ -50,7 +50,7 @@ class TestClientSecurity(TransactionCase):
             with self.assertRaises(UserError):
                 self.Client.activate_license('TRIA', 'WB-ANDR-abcdef12AB', CODE)
         self.assertEqual(self.sent, [])
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_activate_sends_product_code(self):
         with self._fake({'status': 'ok', 'state': 'active', 'valid_to': '2026-12-31'}):
@@ -58,11 +58,11 @@ class TestClientSecurity(TransactionCase):
         self.assertEqual(self.sent[0][1]['product_code'], 'TRIA')
 
     def test_auto_lookup_ignores_key_of_other_product(self):
-        self.ICP.set_param('web.base.url', 'https://kunde.example.com')
+        self.ICP.set_str('web.base.url', 'https://kunde.example.com')
         info = self.Client._get_or_create_info('TRIA')
         with self._fake({'found': True, 'key': 'WB-ANDR-abcdef12AB', 'state': 'active'}):
             self.assertFalse(self.Client._try_auto_lookup(info, 'TRIA'))
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_stored_key_of_other_product_counts_as_expired(self):
         self.Client._store_key('TRIA', 'WB-ANDR-abcdef12AB')
@@ -141,34 +141,34 @@ class TestClientSecurity(TransactionCase):
                                                      'valid_to': '2026-12-31', 'max_users': bad}):
                 with self.assertRaises(UserError):
                     self.Client.activate_license('TRIA', 'WB-TRIA-abcdef12AB', CODE)
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_activate_refuses_answer_for_other_product(self):
         with self._fake({'status': 'ok', 'state': 'active', 'valid_to': '2026-12-31',
                          'product_code': 'ANDR'}):
             with self.assertRaises(UserError):
                 self.Client.activate_license('TRIA', 'WB-TRIA-abcdef12AB', CODE)
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_lookup_refuses_invalid_max_users(self):
-        self.ICP.set_param('web.base.url', 'https://kunde.example.com')
+        self.ICP.set_str('web.base.url', 'https://kunde.example.com')
         info = self.Client._get_or_create_info('TRIA')
         with self._fake({'found': True, 'key': 'WB-TRIA-abcdef12AB', 'state': 'active',
                          'max_users': 'viele'}):
             self.assertFalse(self.Client._try_auto_lookup(info, 'TRIA'))
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
         self.assertEqual(info.last_error_message, 'HTTP 200: INVALID_MAX_USERS')
 
     def test_lookup_refuses_answer_for_other_product(self):
-        self.ICP.set_param('web.base.url', 'https://kunde.example.com')
+        self.ICP.set_str('web.base.url', 'https://kunde.example.com')
         info = self.Client._get_or_create_info('TRIA')
         with self._fake({'found': True, 'key': 'WB-TRIA-abcdef12AB', 'state': 'active',
                          'product_code': 'ANDR'}):
             self.assertFalse(self.Client._try_auto_lookup(info, 'TRIA'))
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_lookup_with_matching_product_code_is_stored(self):
-        self.ICP.set_param('web.base.url', 'https://kunde.example.com')
+        self.ICP.set_str('web.base.url', 'https://kunde.example.com')
         info = self.Client._get_or_create_info('TRIA')
         with self._fake({'found': True, 'key': 'WB-TRIA-abcdef12AB', 'state': 'active',
                          'product_code': 'TRIA', 'max_users': 5}):

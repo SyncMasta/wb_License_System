@@ -45,7 +45,7 @@ class WbTelegramNotifier(models.AbstractModel):
     @api.model
     def is_configured(self):
         icp = self.env['ir.config_parameter'].sudo()
-        return bool(icp.get_param(TELEGRAM_TOKEN_PARAM) and icp.get_param(TELEGRAM_CHAT_ID_PARAM))
+        return bool(icp.get_str(TELEGRAM_TOKEN_PARAM) and icp.get_str(TELEGRAM_CHAT_ID_PARAM))
 
     @api.private
     @api.model
@@ -71,8 +71,8 @@ class WbTelegramNotifier(models.AbstractModel):
         nur zur Signatur-Kompatibilitaet.
         """
         icp = self.env['ir.config_parameter'].sudo()
-        token = icp.get_param(TELEGRAM_TOKEN_PARAM)
-        chat_id = icp.get_param(TELEGRAM_CHAT_ID_PARAM)
+        token = icp.get_str(TELEGRAM_TOKEN_PARAM)
+        chat_id = icp.get_str(TELEGRAM_CHAT_ID_PARAM)
 
         if not token or not chat_id:
             _logger.warning(

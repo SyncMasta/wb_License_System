@@ -14,5 +14,5 @@ PARAM = 'wb_license_client.server_url'
 def migrate(cr, version):
     env = api.Environment(cr, SUPERUSER_ID, {})
     params = env['ir.config_parameter'].sudo()
-    if params.get_param(PARAM) in ALTE_STANDARDS:
-        params.set_param(PARAM, NEU)
+    if params.get_str(PARAM) in ALTE_STANDARDS:
+        params.set_str(PARAM, NEU)

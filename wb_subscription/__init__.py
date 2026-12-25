@@ -37,7 +37,7 @@ def _wb_subscription_post_init(env):
         return
 
     icp = env['ir.config_parameter'].sudo()
-    existing = icp.get_param(FERNET_CONFIG_PARAM)
+    existing = icp.get_str(FERNET_CONFIG_PARAM)
     if existing:
         _logger.info(
             "[wb_subscription] Fernet-Key bereits in ir.config_parameter vorhanden — "
@@ -46,7 +46,7 @@ def _wb_subscription_post_init(env):
         return
 
     new_key = Fernet.generate_key().decode('utf-8')
-    icp.set_param(FERNET_CONFIG_PARAM, new_key)
+    icp.set_str(FERNET_CONFIG_PARAM, new_key)
     _logger.warning(
         "[wb_subscription] Fernet-Key wurde automatisch generiert und in "
         "ir.config_parameter '%s' abgelegt. Für höhere Sicherheit: In ENV-Variable "

@@ -191,7 +191,7 @@ class WbLicenseTrialRequest(models.Model):
         icp = self.env['ir.config_parameter'].sudo()
         email_domain = email.rsplit('@', 1)[-1].lower() if '@' in email else ''
         extra = {
-            d.strip().lower() for d in (icp.get_param(REVIEW_EMAIL_DOMAINS_PARAM) or '').split(',')
+            d.strip().lower() for d in (icp.get_str(REVIEW_EMAIL_DOMAINS_PARAM) or '').split(',')
             if d.strip()
         }
         if email_domain in (DEFAULT_REVIEW_EMAIL_DOMAINS | extra):
@@ -217,10 +217,8 @@ class WbLicenseTrialRequest(models.Model):
                 return _("Datenbank hatte schon eine Lizenz für %s") % product.wb_technical_code
 
         if ip:
-            try:
-                threshold = int(icp.get_param(REVIEW_IP_THRESHOLD_PARAM) or DEFAULT_REVIEW_IP_THRESHOLD)
-            except ValueError:
-                threshold = DEFAULT_REVIEW_IP_THRESHOLD
+            # get_int liefert den Default auch bei ungültigem Wert.
+            threshold = icp.get_int(REVIEW_IP_THRESHOLD_PARAM, DEFAULT_REVIEW_IP_THRESHOLD)
             since = fields.Datetime.now() - timedelta(days=30)
             if threshold > 0 and self.sudo().search_count([
                 ('ip_address', '=', ip), ('create_date', '>=', since),

@@ -204,7 +204,7 @@ def _get_fernet_key(env) -> bytes:
     key = os.environ.get('WB_SUBSCRIPTION_FERNET_KEY')
     if key:
         return key.encode('utf-8')
-    key = env['ir.config_parameter'].sudo().get_param(
+    key = env['ir.config_parameter'].sudo().get_str(
         'wb_subscription.fernet_key')
     if not key:
         raise UserError(_(

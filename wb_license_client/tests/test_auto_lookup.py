@@ -24,13 +24,13 @@ class TestAutoLookupClient(TransactionCase):
         # ir.config_parameter: db_uuid + base_url stubben damit
         # _get_db_uuid/_get_domain echte Werte zuruecksenden.
         ICP = self.env['ir.config_parameter'].sudo()
-        ICP.set_param('database.uuid', 'test-db-uuid-123')
-        ICP.set_param('web.base.url', 'https://kunde.example.com')
+        ICP.set_str('database.uuid', 'test-db-uuid-123')
+        ICP.set_str('web.base.url', 'https://kunde.example.com')
         # Opt-out der Testdatenbank darf die Tests nicht beeinflussen
-        ICP.set_param('wb_license_client.disable_install_registry', '0')
+        ICP.set_str('wb_license_client.disable_install_registry', '0')
 
     def _stored_key(self, code):
-        return self.env['ir.config_parameter'].sudo().get_param(
+        return self.env['ir.config_parameter'].sudo().get_str(
             'wb_license_client.key_' + code)
 
     def test_try_auto_lookup_stores_key_on_match(self):
@@ -77,7 +77,7 @@ class TestAutoLookupClient(TransactionCase):
 
     def test_register_install_skips_lookup_when_key_exists(self):
         ICP = self.env['ir.config_parameter'].sudo()
-        ICP.set_param('wb_license_client.key_AUTO', 'WB-AUTO-existing12')
+        ICP.set_str('wb_license_client.key_AUTO', 'WB-AUTO-existing12')
         with patch.object(
             self.env.registry['wb.license.client'], '_announce_install',
             return_value=True,

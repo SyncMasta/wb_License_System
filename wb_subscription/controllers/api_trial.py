@@ -178,7 +178,7 @@ class ApiTrialController(http.Controller):
         Odoo unter Sales → Configuration → Payment Providers eingerichtet.
         """
         api_key_header = request.httprequest.headers.get('X-API-Key', '')
-        configured_key = request.env['ir.config_parameter'].sudo().get_param(
+        configured_key = request.env['ir.config_parameter'].sudo().get_str(
             'wb_subscription.webshop_api_key')
         if not configured_key:
             _logger.warning("[wb_subscription] Order-Endpoint aufgerufen, "

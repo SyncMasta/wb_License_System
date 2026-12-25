@@ -24,7 +24,7 @@ class TestServerUrlUndDbHeader(TransactionCase):
         return post.call_args.kwargs['headers']
 
     def test_header_fehlt_standardmaessig(self):
-        self.params.set_param(PARAM_DB, '')
+        self.params.set_str(PARAM_DB, '')
         self.assertNotIn('X-Odoo-Database', self._header())
 
     def test_header_nie_mit_eigener_db(self):
@@ -32,7 +32,7 @@ class TestServerUrlUndDbHeader(TransactionCase):
         self.assertNotIn('X-Odoo-Database', self._header())
 
     def test_header_aus_parameter(self):
-        self.params.set_param(PARAM_DB, 'Main')
+        self.params.set_str(PARAM_DB, 'Main')
         self.assertEqual(self._header()['X-Odoo-Database'], 'Main')
 
     def test_standard_url_aus_datendatei(self):
@@ -45,9 +45,9 @@ class TestServerUrlUndDbHeader(TransactionCase):
 
     def _migrieren(self, wert):
         modul = self._lade_migration()
-        self.params.set_param(PARAM_URL, wert)
+        self.params.set_str(PARAM_URL, wert)
         modul.migrate(self.env.cr, '19.0.2.5.2')
-        return self.params.get_param(PARAM_URL)
+        return self.params.get_str(PARAM_URL)
 
     def _lade_migration(self):
         import importlib.util

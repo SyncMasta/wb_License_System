@@ -162,11 +162,11 @@ Ein unsignierter `/check` ist rein lesend und bekommt für eine unbekannte fremd
 
 **Umstellen nur über das ORM, nie per SQL.** Odoo puffert Systemparameter je Worker-Prozess.
 Ein `UPDATE ir_config_parameter` wirkt deshalb erst nach einem Dienstneustart — der Schalter sieht
-aus, als greife er nicht, und man sucht den Fehler im Signaturcode. Richtig ist ein `set_param`
+aus, als greife er nicht, und man sucht den Fehler im Signaturcode. Richtig ist ein `set_str`
 in der Odoo-Shell:
 
 ```python
-env['ir.config_parameter'].sudo().set_param('wb_subscription.hmac_enforcement', 'required')
+env['ir.config_parameter'].sudo().set_str('wb_subscription.hmac_enforcement', 'required')
 env.cr.commit()
 ```
 

@@ -218,7 +218,7 @@ class TestCheckEndpointInstance(_InstanceSetup, HttpCase):
             'api_secret_enc': gen.encrypt_code(self.secret),
             'api_secret_hint': self.secret[-4:],
         })
-        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, False)
+        self.env['ir.config_parameter'].sudo().set_str(ENFORCEMENT_PARAM, False)
 
     def _check(self, domain, db_uuid, signed=True, **extra):
         params = dict(key=self.license.name, domain=domain, db_uuid=db_uuid, **extra)
@@ -260,7 +260,7 @@ class TestCheckEndpointInstance(_InstanceSetup, HttpCase):
             [('db_uuid', '=', 'db-http-req')]))
 
     def test_unknown_enforcement_value_falls_back_to_required(self):
-        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, 'bogus')
+        self.env['ir.config_parameter'].sudo().set_str(ENFORCEMENT_PARAM, 'bogus')
         res = self._check(PROD_DOMAIN, PROD_UUID, signed=False)
         self.assertEqual(res, {'error': 'SIGNATURE_REQUIRED'})
 
@@ -281,7 +281,7 @@ class TestCheckEndpointInstance(_InstanceSetup, HttpCase):
             [('db_uuid', 'in', ('db-http-ro-1', 'db-http-ro-2'))]))
 
     def test_unsigned_check_is_readonly_in_optional_mode(self):
-        self.env['ir.config_parameter'].sudo().set_param(ENFORCEMENT_PARAM, 'optional')
+        self.env['ir.config_parameter'].sudo().set_str(ENFORCEMENT_PARAM, 'optional')
         self._assert_unsigned_is_readonly()
 
     def test_unsigned_check_without_secret_is_readonly_in_required_mode(self):

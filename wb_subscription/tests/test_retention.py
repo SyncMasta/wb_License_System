@@ -73,7 +73,7 @@ class TestEventRetention(TransactionCase):
                 self.assertTrue(ev.exists(), "%s wurde faelschlich geloescht" % typ)
 
     def test_frist_ist_konfigurierbar(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_event_pii_days', '10')
         ev = self._event('ping', 20)
         self.Event._cron_apply_retention()
@@ -82,9 +82,9 @@ class TestEventRetention(TransactionCase):
 
     def test_null_schaltet_ab_statt_alles_zu_loeschen(self):
         """Ein Tippfehler in der Konfiguration darf kein Massenloeschen sein."""
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_event_pii_days', '0')
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_event_ping_days', '0')
         ev = self._event('ping', 9999)
         self.Event._cron_apply_retention()
@@ -93,7 +93,7 @@ class TestEventRetention(TransactionCase):
         self.assertEqual(ev.ip_address, '203.0.113.7')
 
     def test_unsinniger_wert_faellt_auf_default_zurueck(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_event_pii_days', 'abc')
         self.assertEqual(
             self.Event._retention_days(
@@ -103,8 +103,7 @@ class TestEventRetention(TransactionCase):
 
 
     def test_default_greift_wenn_parameter_fehlt(self):
-        """get_param liefert False, nicht None — int(False) ist 0 und wirft
-        nicht. Ohne Sonderbehandlung waere die Retention still abgeschaltet."""
+        """Ein fehlender Parameter darf die Retention nicht still abschalten."""
         self.env['ir.config_parameter'].sudo().search([
             ('key', '=', 'wb_subscription.retention_event_pii_days'),
         ]).unlink()
@@ -166,7 +165,7 @@ class TestInstallRetention(TransactionCase):
         self.assertEqual(kunde.contact_email, 'kunde@example.com')
 
     def test_abschalten_per_null(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_install_pii_days', '0')
         alt = self._install(9999)
         self.Install._cron_apply_retention()

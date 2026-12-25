@@ -604,7 +604,7 @@ class WbLicenseClient(models.AbstractModel):
         )
         results = {}
         for module in wlc:
-            product_code = (IrConfig.get_param(
+            product_code = (IrConfig.get_str(
                 'wb_license_client.product_code_' + module.name) or '').strip().upper()
             if not product_code or len(product_code) != 4:
                 continue
@@ -672,9 +672,8 @@ class WbLicenseClient(models.AbstractModel):
 
     @api.model
     def _install_registry_disabled(self):
-        param = self.env['ir.config_parameter'].sudo().get_param(
+        return self.env['ir.config_parameter'].sudo().get_bool(
             INSTALL_REGISTRY_OPT_OUT_PARAM)
-        return str(param).lower() in ('1', 'true', 'yes')
 
     @api.model
     def _get_or_create_info(self, product_code, module_name=None):
@@ -765,7 +764,7 @@ class WbLicenseClient(models.AbstractModel):
             'X-WB-DB-UUID': self._get_db_uuid() or '',
             'X-WB-Domain': self._get_domain() or '',
         }
-        server_db = (self.env['ir.config_parameter'].sudo().get_param(
+        server_db = (self.env['ir.config_parameter'].sudo().get_str(
             SERVER_DATABASE_PARAM) or '').strip()
         if server_db:
             headers['X-Odoo-Database'] = server_db
@@ -841,12 +840,12 @@ class WbLicenseClient(models.AbstractModel):
 
     @api.model
     def _get_stored_key(self, product_code):
-        return self.env['ir.config_parameter'].sudo().get_param(
+        return self.env['ir.config_parameter'].sudo().get_str(
             KEY_PARAM_PREFIX + product_code) or False
 
     @api.model
     def _store_key(self, product_code, key):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             KEY_PARAM_PREFIX + product_code, key)
 
     @api.model
@@ -882,22 +881,22 @@ class WbLicenseClient(models.AbstractModel):
         Wird von WB zusammen mit dem Lizenzschluessel ausgegeben und hier
         eingetragen. Fehlt es, laeuft alles unsigniert weiter.
         """
-        return self.env['ir.config_parameter'].sudo().get_param(
+        return self.env['ir.config_parameter'].sudo().get_str(
             SECRET_PARAM_PREFIX + product_code) or False
 
     @api.model
     def _store_secret(self, product_code, secret):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             SECRET_PARAM_PREFIX + product_code, secret or '')
 
     @api.model
     def _get_server_url(self):
-        return self.env['ir.config_parameter'].sudo().get_param(
+        return self.env['ir.config_parameter'].sudo().get_str(
             SERVER_URL_PARAM, DEFAULT_SERVER_URL).rstrip('/')
 
     @api.model
     def _get_db_uuid(self):
-        return self.env['ir.config_parameter'].sudo().get_param('database.uuid')
+        return self.env['ir.config_parameter'].sudo().get_str('database.uuid')
 
     @api.model
     def _is_neutralized(self):
@@ -907,12 +906,12 @@ class WbLicenseClient(models.AbstractModel):
         ``database.is_neutralized``. Der Server vergibt daraufhin Eval oder
         DEV-Lizenz statt einer zweiten Produktivinstanz.
         """
-        return bool(self.env['ir.config_parameter'].sudo().get_param(
-            'database.is_neutralized'))
+        return self.env['ir.config_parameter'].sudo().get_bool(
+            'database.is_neutralized')
 
     @api.model
     def _get_domain(self):
-        return self.env['ir.config_parameter'].sudo().get_param('web.base.url')
+        return self.env['ir.config_parameter'].sudo().get_str('web.base.url')
 
     @api.model
     def _get_module_version(self):

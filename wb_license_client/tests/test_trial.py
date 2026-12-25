@@ -15,8 +15,8 @@ KEY = 'WB-TRIA-abcdef12AB'
 def _no_real_server(env):
     """Never reach the production license server from tests."""
     icp = env['ir.config_parameter'].sudo()
-    icp.set_param('wb_license_client.server_url', 'http://127.0.0.1:9')
-    icp.set_param('wb_license_client.disable_install_registry', 'True')
+    icp.set_str('wb_license_client.server_url', 'http://127.0.0.1:9')
+    icp.set_str('wb_license_client.disable_install_registry', 'True')
 
 
 @tagged('wb_license_client', 'wb_trial')
@@ -30,7 +30,7 @@ class TestTrialWizard(TransactionCase):
         cls.Client = cls.env['wb.license.client']
         cls.ICP = cls.env['ir.config_parameter'].sudo()
         _no_real_server(cls.env)
-        cls.ICP.set_param('web.base.url', 'https://kunde.example.com')
+        cls.ICP.set_str('web.base.url', 'https://kunde.example.com')
         cls.env.user.email = 'admin@kunde.example.com'
         cls.env.company.name = 'Kunde GmbH'
 
@@ -79,7 +79,7 @@ class TestTrialWizard(TransactionCase):
             with self.assertRaises(UserError):
                 wizard.action_start_trial()
         self.assertEqual(self.sent, [])
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_trial_stores_and_activates_key(self):
         with self._fake(self._ok()):
@@ -91,8 +91,8 @@ class TestTrialWizard(TransactionCase):
         self.assertEqual(payload['contact_email'], 'admin@kunde.example.com')
         self.assertEqual(payload['company_name'], 'Kunde GmbH')
         self.assertEqual(payload['domain'], 'https://kunde.example.com')
-        self.assertEqual(payload['db_uuid'], self.ICP.get_param('database.uuid'))
-        self.assertEqual(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'), KEY)
+        self.assertEqual(payload['db_uuid'], self.ICP.get_str('database.uuid'))
+        self.assertEqual(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'), KEY)
         info = self._info()
         self.assertEqual(info.state, 'trial')
         self.assertEqual(info.key, KEY)
@@ -110,7 +110,7 @@ class TestTrialWizard(TransactionCase):
             with self.assertRaises(UserError) as err:
                 self._wizard().action_start_trial()
         self.assertIn('cannot be reached', str(err.exception))
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
         self.assertFalse(self._info().key)
 
     def test_second_trial_rejected_with_one_message(self):
@@ -125,7 +125,7 @@ class TestTrialWizard(TransactionCase):
                 texte.add(str(err.exception))
         self.assertEqual(len(texte), 1)
         self.assertIn('vertrieb@wissen-beratung.de', texte.pop())
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_consent_is_sent(self):
         with self._fake(self._ok()):
@@ -140,13 +140,13 @@ class TestTrialWizard(TransactionCase):
             with self.subTest(extra=extra), self._fake(self._ok(**extra)):
                 with self.assertRaises(UserError):
                     self._wizard().action_start_trial()
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_trial_answer_for_other_product_stores_nothing(self):
         with self._fake(self._ok(product_code='ANDR')):
             with self.assertRaises(UserError):
                 self._wizard().action_start_trial()
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_missing_max_users_means_unlimited(self):
         answer = self._ok()
@@ -159,14 +159,14 @@ class TestTrialWizard(TransactionCase):
         with self._fake({'status': 'pending', 'trial_id': 'TRL/0002'}):
             result = self._wizard().action_start_trial()
         self.assertEqual(result['params']['type'], 'warning')
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_invalid_key_from_server_is_not_stored(self):
         for bad in ('kaputt', 'WB-ANDR-abcdef12AB', ''):
             with self.subTest(key=bad), self._fake(self._ok(key=bad)):
                 with self.assertRaises(UserError):
                     self._wizard().action_start_trial()
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_existing_key_blocks_trial(self):
         self.Client._store_key('TRIA', 'WB-TRIA-00000000AA')
@@ -192,7 +192,7 @@ class TestTrialWizard(TransactionCase):
             with self.assertRaises(AccessError):
                 client.start_trial('TRIA', 'X', 'x@example.com', 'X GmbH')
         self.assertEqual(self.sent, [])
-        self.assertFalse(self.ICP.get_param(KEY_PARAM_PREFIX + 'TRIA'))
+        self.assertFalse(self.ICP.get_str(KEY_PARAM_PREFIX + 'TRIA'))
 
     def test_info_button_opens_trial_mode(self):
         info = self.env['wb.license.info'].create({'product_code': 'TRIA', 'state': 'unlicensed'})
