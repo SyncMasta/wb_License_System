@@ -200,8 +200,10 @@ class TestUpdateAvailableSeries(TransactionCase):
 
     def test_other_series_is_no_update(self):
         major = int(self._series().split('.')[0])
-        self.assertFalse(self._info('%d.0.1.0.0' % (major + 1)).update_available)
-        self.assertFalse(self._info('%d.0.99.0.0' % (major - 1)).update_available)
+        info = self._info('%d.0.1.0.0' % (major + 1))
+        self.assertFalse(info.update_available)
+        info.latest_module_version = '%d.0.99.0.0' % (major - 1)
+        self.assertFalse(info.update_available)
 
     def test_same_version_is_no_update(self):
         self.assertFalse(self._info(self._installed()).update_available)
