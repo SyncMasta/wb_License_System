@@ -23,6 +23,7 @@ from odoo import http
 from odoo.http import request, Response
 
 from . import api_signature
+from ..models.wb_product_release import odoo_series
 
 _logger = logging.getLogger(__name__)
 
@@ -78,11 +79,14 @@ class ApiLicenseController(http.Controller):
 
         Akzeptiert optional ``module_version`` (Version des Produkt-Moduls,
         z. B. '19.0.1.1.0' aus wb_bitwarden_pro/__manifest__.py). Wird in
-        wb.license.install gespeichert und mit der gepflegten
-        product.template.wb_latest_module_version verglichen — bei
-        verfügbarem Update gibt die Response ``latest_module_version`` und
-        ``download_url`` zurück, damit der Client einen Banner anzeigen
-        kann. Reines Datenfeld, keine automatische Auslieferung.
+        wb.license.install gespeichert. ``latest_module_version`` ist die
+        aktuelle Release **derselben Odoo-Serie** (DECISIONS.md #109): die
+        Serie kommt aus ``module_version``, ersatzweise aus
+        ``client_version`` (ältere Clients ohne ``module_version``). Ohne
+        erkennbare Serie zählen nur Releases ohne Serie (PHP-Client). Bei
+        verfügbarem Update kommt zusätzlich ``download_url``, damit der
+        Client einen Banner anzeigen kann. Reines Datenfeld, keine
+        automatische Auslieferung.
 
         Zustand ändert /check nur bei gültiger HMAC-Signatur (Audit 12/2026):
         Ping-Metadaten, Ping-Event, installierte Modulversion und die
@@ -138,7 +142,8 @@ class ApiLicenseController(http.Controller):
 
         domain = (kw.get('domain') or '').strip()
         db_uuid = (kw.get('db_uuid') or '').strip()
-        module_version = (kw.get('module_version') or '').strip()
+        module_version = kw.get('module_version')
+        module_version = module_version.strip() if isinstance(module_version, str) else ''
         if trusted and module_version and license.product_code and domain and db_uuid:
             install = request.env['wb.license.install'].sudo().search([
                 ('product_code', '=', license.product_code),
@@ -149,12 +154,14 @@ class ApiLicenseController(http.Controller):
                 install.write({'installed_module_version': module_version})
 
         product_tmpl = license.product_id.product_tmpl_id
-        latest_module_version = (
-            product_tmpl.wb_latest_module_version or ''
-        ).strip() or None
+        # Nie eine Release einer anderen Odoo-Serie melden: ein 20er-Tarball
+        # laeuft nicht auf Odoo 19 und umgekehrt (DECISIONS.md #109).
+        series = odoo_series(module_version) or odoo_series(kw.get('client_version'))
+        release = product_tmpl._wb_current_release(series)
+        latest_module_version = (release.version or '').strip() or None
         download_url = None
         if latest_module_version and latest_module_version != module_version:
-            if product_tmpl.wb_has_downloadable_tarball:
+            if release.has_attachment:
                 base_url = (request.env['ir.config_parameter'].sudo()
                             .get_param('web.base.url') or '').rstrip('/')
                 if base_url:
