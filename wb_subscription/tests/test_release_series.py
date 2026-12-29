@@ -134,6 +134,7 @@ class TestReleaseSeries(_ReleaseSetup, TransactionCase):
 
     def test_migration_fills_missing_series(self):
         release = self._release('19.0.1.0.0', current=False)
+        self.env.flush_all()
         self.env.cr.execute(
             "UPDATE wb_product_release SET odoo_series = NULL WHERE id = %s", [release.id])
         release.invalidate_recordset(['odoo_series'])
