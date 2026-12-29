@@ -20,6 +20,7 @@ Sprint 5 / L-H1 — Clock-Anomaly-Detection:
 """
 
 import logging
+import re
 from datetime import timedelta
 
 from odoo import _, api, fields, models
@@ -29,6 +30,15 @@ from odoo.exceptions import UserError
 # Test-Tenant-Boot etc.). Werte > 1h sollten nicht in legitimer Drift
 # vorkommen.
 CLOCK_DRIFT_TOLERANCE_MINUTES = 60
+
+# Odoo-Modulversion <Serie>.<x>.<y>.<z>, z. B. 19.0.1.2.0
+_ODOO_VERSION_RE = re.compile(r'^(\d{2}\.0)\.\d+\.\d+\.\d+$')
+
+
+def _odoo_series(version):
+    """'19.0.1.2.0' -> '19.0'; Versionen ohne Odoo-Praefix -> None."""
+    match = _ODOO_VERSION_RE.match(version or '')
+    return match.group(1) if match else None
 
 _logger = logging.getLogger(__name__)
 
@@ -175,7 +185,8 @@ class WbLicenseInfo(models.Model):
         string='Update Available',
         compute='_compute_update_available',
         store=False,
-        help="Set if a newer module version is available.",
+        help="Set if a newer module version of the same Odoo series is "
+             "available.",
     )
 
     effective_min_cache_age_days = fields.Integer(
@@ -242,8 +253,12 @@ class WbLicenseInfo(models.Model):
         for rec in self:
             latest = (rec.latest_module_version or '').strip()
             installed = (rec.installed_module_version or '').strip()
+            # Nur innerhalb der eigenen Odoo-Serie: ein Server, der noch
+            # keine Releases je Serie kennt, koennte eine 20er-Version an
+            # eine 19er-Installation melden (und umgekehrt).
             rec.update_available = bool(
                 latest and installed and latest != installed
+                and _odoo_series(latest) == _odoo_series(installed)
             )
 
     @api.depends('state', 'last_server_check', 'effective_min_cache_age_days',

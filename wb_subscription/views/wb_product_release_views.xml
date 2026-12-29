@@ -11,6 +11,7 @@
                   decoration-info="state == 'draft'">
                 <field name="product_tmpl_id"/>
                 <field name="version"/>
+                <field name="odoo_series"/>
                 <field name="state" widget="badge"
                        decoration-success="state == 'published'"
                        decoration-muted="state == 'archived'"
@@ -61,6 +62,7 @@
                                    options="{'no_create': True}"/>
                             <field name="product_code" readonly="1"/>
                             <field name="version" placeholder="z.B. 19.0.1.2.0"/>
+                            <field name="odoo_series"/>
                             <field name="released_at"/>
                             <field name="filename"
                                    placeholder="z.B. wb_bitwarden_pro-19.0.1.2.0.tar.gz"/>
@@ -92,6 +94,7 @@
                 <field name="product_tmpl_id"/>
                 <field name="version"/>
                 <field name="product_code"/>
+                <field name="odoo_series"/>
                 <filter name="filter_current" string="Aktuelle Version"
                         domain="[('is_current', '=', True)]"/>
                 <filter name="filter_published" string="Veröffentlicht"

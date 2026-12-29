@@ -351,3 +351,15 @@ Entscheidungen Tobias 02.12.2026 nach dem Review der Testsuite-Reparatur. Stand 
 | 108 | **Grenze: Upsell mit neuem Lizenzprodukt** (nicht DEV → Produktiv, #92): Ein Upsell, der ein *weiteres* Lizenzprodukt ins Abo bringt, stellt keinen Schlüssel aus (Upsells erzeugen keine Keys aus ihren Zeilen). Der Schlüssel entsteht erst mit der nächsten bezahlten Abo-Rechnung, die das Produkt enthält; bis dahin von Hand über den Lizenz-Assistenten | Bewusst so gelassen: bisher kein Fall, und ein Schlüssel aus einer anteiligen Upsell-Rechnung bräuchte eigene Regeln für Laufzeit und Code |
 
 Umgesetzt in `wb_subscription` 19.0.2.14.3 bis 19.0.2.18.0 (Branch `chore/test-s02`). Quartalspläne richtet Odoo am Monatsanfang aus (Periode drei Monate ab dem 1.), nicht am Kalenderquartal.
+
+---
+
+## Releases je Odoo-Serie (2026-12-29)
+
+Entscheidung Tobias 29.12.2026: Kunden auf Odoo 19 und Odoo 20 werden parallel bedient, Client und Server werden in den Branches `19.0` und `20.0` weiterentwickelt. Updates werden nur innerhalb der eigenen Serie angeboten. Stand in Main am selben Tag: keine Releases angelegt, keine Altdaten anzupassen.
+
+| # | Entscheidung | Begründung |
+|---|---|---|
+| 109 | **„Aktuell“ je Produkt und Odoo-Serie**: `wb.product.release.odoo_series` wird aus der Version abgeleitet (`19.0.1.2.0` → `19.0`, nur das fünfteilige Odoo-Format; `1.4.0` des PHP-Clients hat keine Serie). Je Produkt und Serie darf eine Release `is_current` sein; `action_set_current` verdrängt nur Releases derselben Serie. `/api/license/check` meldet als `latest_module_version` nur die aktuelle Release der Serie des Kunden. Die Serie kommt aus `module_version`, ersatzweise aus `client_version` (ältere Clients). Ohne erkennbare Serie zählen nur Releases ohne Serie; gibt es keine, wird kein Update gemeldet. Das Portal zeigt die Serie je Release und die aktuelle Version je Serie; herunterladen darf der Kunde weiter jede veröffentlichte Release seines Produkts (Umstieg auf die neue Serie). `wb_current_release_id`/`wb_latest_module_version` am Produkt zeigen nur noch die neueste Serie an. Der Client (`wb_license_client` 19.0.2.9.2) meldet ein Update nur, wenn gemeldete und installierte Version zur selben Serie gehören | Ein 20er-Tarball läuft nicht auf Odoo 19 und umgekehrt; „20.0.x > 19.0.x“ hätte allen 19er-Kunden ein falsches Update angezeigt. Die Client-Prüfung schützt zusätzlich gegen Server ohne diese Änderung |
+
+Umgesetzt in `wb_subscription` 19.0.2.19.0 und `wb_license_client` 19.0.2.9.2. Reihenfolge beim Ausrollen: erst diese Version auf s02, dann die erste 20er-Release anlegen.
