@@ -18,6 +18,7 @@ import re
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import SQL
 
 _logger = logging.getLogger(__name__)
 
@@ -140,14 +141,6 @@ class WbProductRelease(models.Model):
         'Pro Produkt darf jede Versionsnummer nur einmal vergeben werden.',
     )
 
-    # Absicherung in der Datenbank gegen zwei parallele action_set_current
-    # derselben Serie (der Python-Constraint sieht nur die eigene
-    # Transaktion). COALESCE, weil NULL-Serien sonst nie kollidieren.
-    _single_current_per_series = models.UniqueIndex(
-        "(product_tmpl_id, COALESCE(odoo_series, '')) WHERE (is_current IS TRUE)",
-        'Pro Produkt und Odoo-Serie darf nur eine Release aktuell sein.',
-    )
-
     @api.depends('product_tmpl_id', 'version')
     def _compute_display_name(self):
         for rec in self:
@@ -207,6 +200,12 @@ class WbProductRelease(models.Model):
                 "eine Datei hochladen."
             ) % self.display_name)
 
+        # Zwei gleichzeitige Aufrufe fuer dasselbe Produkt nacheinander: der
+        # Constraint sieht nur die eigene Transaktion, beide koennten sonst
+        # je eine Release derselben Serie auf aktuell setzen.
+        self.env.cr.execute(SQL(
+            "SELECT id FROM product_template WHERE id = %s FOR UPDATE",
+            self.product_tmpl_id.id))
         siblings = self.sudo().search(
             self._same_series_domain() + [('is_current', '=', True)])
         siblings.write({'is_current': False})
