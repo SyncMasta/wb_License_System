@@ -10,6 +10,7 @@ Deckt:
   ohne Serie)
 """
 
+import importlib.util
 import json
 import os
 from datetime import timedelta
@@ -131,6 +132,21 @@ class TestReleaseSeries(_ReleaseSetup, TransactionCase):
         self._release('20.0.1.0.0', current=False)
         self.assertEqual(self.tmpl.wb_current_release_id, r19)
 
+    def test_migration_fills_missing_series(self):
+        release = self._release('19.0.1.0.0', current=False)
+        self.env.cr.execute(
+            "UPDATE wb_product_release SET odoo_series = NULL WHERE id = %s", [release.id])
+        release.invalidate_recordset(['odoo_series'])
+        self.assertFalse(release.odoo_series)
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                            'migrations', '19.0.2.19.0', 'post-migration.py')
+        spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_19_0', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, '19.0.2.18.6')
+        release.invalidate_recordset(['odoo_series'])
+        self.assertEqual(release.odoo_series, '19.0')
+
     def test_constraint_on_version_change_into_other_series(self):
         self._release('20.0.1.0.0')
         r19 = self._release('19.0.1.0.0')
@@ -209,10 +225,11 @@ class TestCheckReportsOwnSeries(_ReleaseSetup, HttpCase):
         self._release('19.0.1.1.0')
         res = self._check(client_version=['19.0.1.0.0'])
         self.assertIsNone(res['latest_module_version'])
-        res = self._check(module_version=['19.0.1.0.0'])
-        self.assertIsNone(res['latest_module_version'])
-        res = self._check(module_version=19)
-        self.assertIsNone(res['latest_module_version'])
+        # Ungueltige module_version zaehlt wie "keine": es gilt client_version
+        res = self._check(module_version=['20.0.1.0.0'], client_version='19.0.2.9.2')
+        self.assertEqual(res['latest_module_version'], '19.0.1.1.0')
+        res = self._check(module_version=20, client_version='19.0.2.9.2')
+        self.assertEqual(res['latest_module_version'], '19.0.1.1.0')
 
     def test_archived_release_is_not_reported(self):
         r19 = self._release('19.0.1.1.0')

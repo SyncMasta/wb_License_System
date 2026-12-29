@@ -16,7 +16,8 @@
                        decoration-success="state == 'published'"
                        decoration-muted="state == 'archived'"
                        decoration-info="state == 'draft'"/>
-                <field name="is_current" widget="boolean_toggle"/>
+                <!-- Nur über "Als aktuell setzen" (action_set_current, mit Sperre) -->
+                <field name="is_current" widget="boolean_toggle" readonly="1"/>
                 <field name="released_at"/>
                 <field name="has_attachment"/>
                 <field name="filename" optional="show"/>
