@@ -142,7 +142,8 @@ class ApiLicenseController(http.Controller):
 
         domain = (kw.get('domain') or '').strip()
         db_uuid = (kw.get('db_uuid') or '').strip()
-        module_version = (kw.get('module_version') or '').strip()
+        module_version = kw.get('module_version')
+        module_version = module_version.strip() if isinstance(module_version, str) else ''
         if trusted and module_version and license.product_code and domain and db_uuid:
             install = request.env['wb.license.install'].sudo().search([
                 ('product_code', '=', license.product_code),

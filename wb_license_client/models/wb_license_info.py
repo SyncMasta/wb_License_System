@@ -31,7 +31,9 @@ from odoo.exceptions import UserError
 # vorkommen.
 CLOCK_DRIFT_TOLERANCE_MINUTES = 60
 
-# Odoo-Modulversion <Serie>.<x>.<y>.<z>, z. B. 19.0.1.2.0
+# Odoo-Modulversion <Serie>.<x>.<y>.<z>, z. B. 19.0.1.2.0. Gleiche Regel wie
+# odoo_series() in wb_subscription (Lizenzserver); der Client laeuft beim
+# Kunden ohne wb_subscription, deshalb eine eigene Kopie.
 _ODOO_VERSION_RE = re.compile(r'^(\d{2}\.0)\.\d+\.\d+\.\d+$')
 
 

@@ -140,6 +140,14 @@ class WbProductRelease(models.Model):
         'Pro Produkt darf jede Versionsnummer nur einmal vergeben werden.',
     )
 
+    # Absicherung in der Datenbank gegen zwei parallele action_set_current
+    # derselben Serie (der Python-Constraint sieht nur die eigene
+    # Transaktion). COALESCE, weil NULL-Serien sonst nie kollidieren.
+    _single_current_per_series = models.UniqueIndex(
+        "(product_tmpl_id, COALESCE(odoo_series, '')) WHERE (is_current IS TRUE)",
+        'Pro Produkt und Odoo-Serie darf nur eine Release aktuell sein.',
+    )
+
     @api.depends('product_tmpl_id', 'version')
     def _compute_display_name(self):
         for rec in self:

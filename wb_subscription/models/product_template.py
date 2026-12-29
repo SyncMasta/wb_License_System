@@ -66,7 +66,8 @@ class ProductTemplate(models.Model):
         compute='_compute_wb_current_release_id',
         store=True,
         index=True,
-        help="Aktuelle Release der neuesten Odoo-Serie, nur zur Anzeige. "
+        help="Aktuelle Release der neuesten Odoo-Serie, die eine hat; nur "
+             "zur Anzeige. "
              "Der Lizenz-Ping nimmt die aktuelle Release der Serie des "
              "Kunden (_wb_current_release).",
     )

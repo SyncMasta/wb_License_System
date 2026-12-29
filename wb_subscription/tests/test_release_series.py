@@ -113,6 +113,24 @@ class TestReleaseSeries(_ReleaseSetup, TransactionCase):
         with self.assertRaises(ValidationError):
             other.write({'is_current': True})
 
+    def test_archive_clears_only_own_series(self):
+        r19 = self._release('19.0.1.0.0')
+        r20 = self._release('20.0.1.0.0')
+        r19.action_archive_release()
+        self.assertFalse(self.tmpl._wb_current_release('19.0'))
+        self.assertEqual(self.tmpl._wb_current_release('20.0'), r20)
+
+    def test_version_change_within_series_keeps_current(self):
+        r19 = self._release('19.0.1.1.0')
+        r19.write({'version': '19.0.1.2.0'})
+        self.assertEqual(self.tmpl._wb_current_release('19.0'), r19)
+        self.assertEqual(self.tmpl.wb_latest_module_version, '19.0.1.2.0')
+
+    def test_product_shows_older_series_if_newest_has_none(self):
+        r19 = self._release('19.0.1.0.0')
+        self._release('20.0.1.0.0', current=False)
+        self.assertEqual(self.tmpl.wb_current_release_id, r19)
+
     def test_constraint_on_version_change_into_other_series(self):
         self._release('20.0.1.0.0')
         r19 = self._release('19.0.1.0.0')
@@ -190,4 +208,14 @@ class TestCheckReportsOwnSeries(_ReleaseSetup, HttpCase):
     def test_invalid_version_types_do_not_break_check(self):
         self._release('19.0.1.1.0')
         res = self._check(client_version=['19.0.1.0.0'])
+        self.assertIsNone(res['latest_module_version'])
+        res = self._check(module_version=['19.0.1.0.0'])
+        self.assertIsNone(res['latest_module_version'])
+        res = self._check(module_version=19)
+        self.assertIsNone(res['latest_module_version'])
+
+    def test_archived_release_is_not_reported(self):
+        r19 = self._release('19.0.1.1.0')
+        r19.action_archive_release()
+        res = self._check(module_version='19.0.1.0.0')
         self.assertIsNone(res['latest_module_version'])

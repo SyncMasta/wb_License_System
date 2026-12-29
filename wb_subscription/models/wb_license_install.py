@@ -155,8 +155,9 @@ class WbLicenseInstall(models.Model):
         index=True,
         help="Version des Produkt-Moduls (z.B. wb_bitwarden_pro 19.0.1.1.0) "
              "wie zuletzt vom Kunden gemeldet. Aktualisiert sich bei jedem "
-             "/api/license/check-Ping. Vergleich mit "
-             "product_id.wb_latest_module_version zeigt Update-Bedarf.",
+             "/api/license/check-Ping. Update-Bedarf zeigt der Vergleich "
+             "mit der aktuellen Release derselben Odoo-Serie "
+             "(DECISIONS.md #109).",
     )
 
     first_seen_at = fields.Datetime(
