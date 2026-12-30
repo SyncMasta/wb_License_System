@@ -246,8 +246,8 @@ class TestRpcExposure(TransactionCase):
     def test_telegram_footer_without_base_url_has_no_relative_link(self):
         self.env['ir.config_parameter'].sudo().set_param('web.base.url', '')
         license = self._license()
-        self.assertEqual(license._wb_telegram_reference(),
-                         '\nAUDIT · Lizenz-ID %s' % license.id)
+        self.assertEqual(license._wb_telegram_reference(), '\n%s · Lizenz-ID %s' % (
+            self.product_template.wb_technical_code, license.id))
 
     def test_telegram_templates_use_no_personal_placeholders(self):
         """Wache fuer alle Aufrufer: Vorlagen von _send_telegram duerfen nur
@@ -282,7 +282,8 @@ class TestRpcExposure(TransactionCase):
         self.assertEqual(send.call_count, 3)
         for call in send.call_args_list:
             message = call.args[-1]
-            self.assertIn('AUDIT · Lizenz-ID %s' % license.id, message)
+            self.assertIn('%s · Lizenz-ID %s' % (
+                self.product_template.wb_technical_code, license.id), message)
             self.assertIn(
                 'https://odoo.example.com/odoo/wb.license.key/%s' % license.id, message)
             for verboten in (license.name, 'Audit-Kunde', 'audit@example.com'):
