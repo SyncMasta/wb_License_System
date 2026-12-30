@@ -58,7 +58,7 @@ class _ReleaseSetup:
             'name': f'wb_test_serie-{version}.tar.gz',
             'res_model': 'wb.product.release',
             'res_id': release.id,
-            'datas': b'ZmFrZQ==',
+            'raw': b'fake',  # Odoo 20: ir.attachment.datas entfaellt
         })
         if current:
             release.action_set_current()
