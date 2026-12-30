@@ -117,6 +117,84 @@ class TestActivationConsents(TransactionCase):
         self.assertIn('refund_waiver_confirmed', types)
         self.assertIn('activation', types)
 
+    def test_consent_events_store_hash_not_address(self):
+        """Audit-Events haben keine Loeschfrist: sie halten nur den Hash der
+        normalisierten Adresse, nie die Adresse selbst."""
+        license, code = self._make_issued_license()
+        license.activate_with_code(
+            code, 'kunde.example.com', 'db-uuid-hash',
+            consents=self._consents(newsletter=True, email='Admin@Kunde.Example.com'),
+        )
+        expected = {'email_sha256': hashlib.sha256(b'admin@kunde.example.com').hexdigest()}
+        for event_type in ('eula_accepted', 'terms_accepted', 'privacy_accepted',
+                           'refund_waiver_confirmed', 'newsletter_optin_requested'):
+            event = self.env['wb.license.event'].search([
+                ('license_id', '=', license.id), ('event_type', '=', event_type)])
+            self.assertEqual(len(event), 1, event_type)
+            self.assertEqual(json.loads(event.details), expected, event_type)
+            self.assertNotIn('admin@', event.details.lower(), event_type)
+            self.assertNotIn('kunde.example.com', event.details.lower(), event_type)
+
+    def test_confirmation_hash_matches_request_hash(self):
+        """Anfrage und Bestaetigung belegen dieselbe Adresse."""
+        self._newsletter_setup()
+        license = self._request_newsletter('Gleich@Kunde.de', 'db-uuid-gleich')
+        self.assertTrue(license._wb_newsletter_confirm())
+        Event = self.env['wb.license.event']
+        angefragt = Event.search([('license_id', '=', license.id),
+                                  ('event_type', '=', 'newsletter_optin_requested')])
+        bestaetigt = Event.search([('license_id', '=', license.id),
+                                   ('event_type', '=', 'newsletter_optin')])
+        self.assertEqual(json.loads(angefragt.details), json.loads(bestaetigt.details))
+        self.assertEqual(json.loads(bestaetigt.details), {
+            'email_sha256': hashlib.sha256(b'gleich@kunde.de').hexdigest()})
+
+    def test_consent_events_without_address_have_no_details(self):
+        license, code = self._make_issued_license()
+        license.activate_with_code(
+            code, 'kunde.example.com', 'db-uuid-leer', consents=self._consents(email=''))
+        event = self.env['wb.license.event'].search([
+            ('license_id', '=', license.id), ('event_type', '=', 'privacy_accepted')])
+        self.assertEqual(len(event), 1)
+        self.assertFalse(event.details)
+
+    def test_migration_hashes_address_in_old_consent_events(self):
+        license, _code = self._make_issued_license()
+        Event = self.env['wb.license.event']
+        alt = {
+            event_type: Event.log_event(license, event_type, details={
+                'email': 'Alt@Kunde.de'})
+            for event_type in ('eula_accepted', 'terms_accepted', 'privacy_accepted',
+                               'refund_waiver_confirmed', 'newsletter_optin_requested')
+        }
+        leer = Event.log_event(license, 'terms_accepted', details={'email': ''})
+        fremd = Event.log_event(license, 'auto_bind_lookup_failed', details={
+            'email': 'fremd@kunde.de'})
+        kaputt = Event.log_event(license, 'privacy_accepted', details='kein JSON')
+        zahl = Event.log_event(license, 'eula_accepted', details={'email': 42})
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                            'migrations', '19.0.2.19.3', 'post-migration.py')
+        spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_19_3', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, None)  # Neuinstallation: nichts anfassen
+        alt['eula_accepted'].invalidate_recordset(['details'])
+        self.assertIn('Alt@Kunde.de', alt['eula_accepted'].details)
+        expected = {'email_sha256': hashlib.sha256(b'alt@kunde.de').hexdigest()}
+        alle = leer | fremd | kaputt | zahl
+        for event in alt.values():
+            alle |= event
+        for _lauf in range(2):  # idempotent
+            module.migrate(self.env.cr, '19.0.2.19.2')
+            alle.invalidate_recordset(['details'])
+            for event_type, event in alt.items():
+                self.assertEqual(json.loads(event.details), expected, event_type)
+            self.assertFalse(leer.details)
+            self.assertIn('fremd@kunde.de', fremd.details,
+                          "Andere Event-Typen fasst die Migration nicht an.")
+            self.assertEqual(kaputt.details, 'kein JSON')
+            self.assertFalse(zahl.details, "Kein Text, kein Nachweis.")
+
     def test_activate_without_consents_skips_persistence(self):
         # Backwards-Compat: alter Pfad ohne consents=...
         license, code = self._make_issued_license()
