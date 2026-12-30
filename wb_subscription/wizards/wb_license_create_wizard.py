@@ -162,8 +162,8 @@ class WbLicenseCreateWizard(models.TransientModel):
                 cert_attachments = key.certificate_ids.ids
             except Exception as e:
                 _logger.exception(
-                    "[wb_subscription] Manueller Cert-Generate fuer %s "
-                    "fehlgeschlagen: %s", key.name, e)
+                    "[wb_subscription] Manueller Cert-Generate fuer Lizenz-ID %s "
+                    "fehlgeschlagen: %s", key.id, e)
 
         if self.send_payment_received_mail:
             try:
@@ -174,7 +174,7 @@ class WbLicenseCreateWizard(models.TransientModel):
             except Exception as e:
                 _logger.exception(
                     "[wb_subscription] Manueller payment_received-Mail-Versand "
-                    "fuer %s fehlgeschlagen: %s", key.name, e)
+                    "fuer Lizenz-ID %s fehlgeschlagen: %s", key.id, e)
 
         if self.send_activation_mail:
             try:
@@ -183,7 +183,7 @@ class WbLicenseCreateWizard(models.TransientModel):
             except Exception as e:
                 _logger.exception(
                     "[wb_subscription] Manueller activation_instructions-Mail-"
-                    "Versand fuer %s fehlgeschlagen: %s", key.name, e)
+                    "Versand fuer Lizenz-ID %s fehlgeschlagen: %s", key.id, e)
 
         if self.send_telegram:
             try:

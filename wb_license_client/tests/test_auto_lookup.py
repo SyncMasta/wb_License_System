@@ -39,9 +39,14 @@ class TestAutoLookupClient(TransactionCase):
             self.env.registry['wb.license.client'], '_do_request',
             return_value=({'found': True, 'key': 'WB-AUTO-abc12345AB',
                            'state': 'active', 'valid_to': '2027-12-31'}, 200),
-        ):
+        ), self.assertLogs('odoo.addons.wb_license_client.models.wb_license_client',
+                           level='INFO') as logs:
             ok = self.client._try_auto_lookup(info, 'AUTO')
         self.assertTrue(ok)
+        # Der Schluessel gehoert nicht ins Log, nur der Produktcode.
+        ausgabe = '\n'.join(logs.output)
+        self.assertIn('Auto-Lookup AUTO', ausgabe)
+        self.assertNotIn('WB-AUTO-abc12345AB', ausgabe)
         self.assertEqual(self._stored_key('AUTO'), 'WB-AUTO-abc12345AB')
         info.invalidate_recordset()
         self.assertEqual(info.state, 'active')
