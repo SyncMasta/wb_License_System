@@ -282,10 +282,10 @@ class AccountMove(models.Model):
                     user_id=admin.id,
                 )
             self.env['wb.telegram.notifier'].sudo().send_message(
-                "⚠️ Rückabwicklung: %s Betroffene Lizenzen: %s. Nichts automatisch "
+                "⚠️ Rückabwicklung: %s Betroffene Lizenz-IDs: %s. Nichts automatisch "
                 "geändert, bitte prüfen." % (
                     html.escape(text, quote=False),
-                    html.escape(', '.join(keys.mapped('name')), quote=False)))
+                    ', '.join(str(key_id) for key_id in keys.ids)))
             # sudo: Marker-Feld ist readonly (siehe _wb_trigger_license_issuance)
             move.sudo().write({'wb_reversal_notified': True})
             _logger.info(

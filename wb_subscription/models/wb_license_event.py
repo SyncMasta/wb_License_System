@@ -100,6 +100,7 @@ class WbLicenseEvent(models.Model):
     RETENTION_PII_DAYS_DEFAULT = 90
     RETENTION_PING_DAYS_DEFAULT = 400
     RETENTION_NEWSLETTER_OPTIN_DAYS_DEFAULT = 30
+    RETENTION_NOTIFICATION_LOG_DAYS_DEFAULT = 400
 
     @api.model
     def _retention_days(self, param, default):
@@ -130,6 +131,9 @@ class WbLicenseEvent(models.Model):
         3. Nach 400 Tagen werden reine ``ping``-Events geloescht. Sie sind die
            Masse (rund vier pro Mandant und Tag) und haben nach Ablauf keinen
            Aussagewert mehr. Alle anderen Event-Typen bleiben erhalten.
+        4. Nach 400 Tagen werden Eintraege im Versandprotokoll
+           ``wb.notification.log`` geloescht (Empfaenger, Betreff, Vorschau,
+           Fehlertext). Der Nachweis eines Vorgangs steht im Event-Log.
 
         Laeuft komplett in try/except: ein Cron, der wirft, wird von Odoo nach
         fuenf Fehlversuchen deaktiviert — dann waechst die Tabelle still
@@ -198,6 +202,27 @@ class WbLicenseEvent(models.Model):
                 _logger.exception(
                     "[wb_subscription] Ping-Loeschung fehlgeschlagen, "
                     "naechster Lauf versucht es erneut: %s", exc)
+
+        protokoll_tage = self._retention_days(
+            'wb_subscription.retention_notification_log_days',
+            self.RETENTION_NOTIFICATION_LOG_DAYS_DEFAULT)
+        if protokoll_tage:
+            try:
+                with self.env.cr.savepoint():
+                    self.env.cr.execute(
+                        "DELETE FROM wb_notification_log "
+                        "WHERE create_date < (NOW() - (%s * INTERVAL '1 day'))",
+                        (protokoll_tage,),
+                    )
+                    anzahl = self.env.cr.rowcount
+                self.env['wb.notification.log'].invalidate_model()
+                _logger.info(
+                    "[wb_subscription] Retention: %d Versandprotokoll-Eintraege "
+                    "geloescht (aelter als %d Tage)", anzahl, protokoll_tage)
+            except Exception as exc:
+                _logger.exception(
+                    "[wb_subscription] Loeschen des Versandprotokolls "
+                    "fehlgeschlagen, naechster Lauf versucht es erneut: %s", exc)
 
     @api.private
     @api.model

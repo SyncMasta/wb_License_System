@@ -187,12 +187,7 @@ class WbLicenseCreateWizard(models.TransientModel):
 
         if self.send_telegram:
             try:
-                key._send_telegram(
-                    "🔑 Manuelle Lizenz: {partner} — {product} ({key})",
-                    partner=self.partner_id.name or '',
-                    product=self.product_id.name,
-                    key=key.name,
-                )
+                key._send_telegram("🔑 Manuelle Lizenz ausgestellt.")
             except Exception:
                 pass
 

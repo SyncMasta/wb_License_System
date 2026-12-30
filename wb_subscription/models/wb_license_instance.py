@@ -172,10 +172,8 @@ class WbLicenseInstance(models.Model):
             self.mismatch_until = today + timedelta(days=MISMATCH_GRACE_DAYS)
             license._log_instance_event('instance_mismatch', self)
             license._send_telegram(
-                "⚠️ Fremde Instanz fuer {key} ({partner}): {domain}, "
-                "nicht neutralisiert. Kulanz bis {until}.",
-                key=license.name, partner=license.partner_id.name or '',
-                domain=self.domain or self.db_uuid, until=self.mismatch_until,
+                "⚠️ Fremde Instanz, nicht neutralisiert. Kulanz bis {until}.",
+                until=self.mismatch_until,
             )
         if self.mismatch_until >= today:
             return 'mismatch_grace', self.mismatch_until
@@ -203,9 +201,8 @@ class WbLicenseInstance(models.Model):
         license._log_instance_event(
             'dev_license_claimed', self, details={'dev_license': free.name})
         license._send_telegram(
-            "🔁 Freie DEV-Lizenz {dev} ({partner}) an {domain} gebunden.",
-            dev=free.name, partner=license.partner_id.name or '',
-            domain=self.domain or self.db_uuid,
+            "🔁 Freie DEV-Lizenz (Lizenz-ID {dev}) an eine Instanz gebunden.",
+            dev=free.id,
         )
         return free
 
@@ -288,8 +285,5 @@ class WbLicenseInstance(models.Model):
         parent._log_instance_event(
             'dev_license_issued', self, details={'dev_license': dev.name})
         parent._send_telegram(
-            "🧪 DEV-Lizenz {dev} ({partner}) fuer {domain} ausgestellt.",
-            dev=dev.name, partner=parent.partner_id.name or '',
-            domain=self.domain or self.db_uuid,
-        )
+            "🧪 DEV-Lizenz ausgestellt (Lizenz-ID {dev}).", dev=dev.id)
         return dev

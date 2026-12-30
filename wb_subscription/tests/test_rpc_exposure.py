@@ -239,5 +239,33 @@ class TestRpcExposure(TransactionCase):
                 "<b>Trial:</b> {company}", company='<a href="x">Böse</a> & Co')
         send.assert_called_once()
         message = send.call_args.args[-1]
-        self.assertEqual(
-            message, '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co')
+        self.assertTrue(message.startswith(
+            '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co\n'), message)
+
+    def test_telegram_footer_id_and_link_without_key_or_name(self):
+        """Telegram liegt ausserhalb der EU: nur Ereignis, Produktcode,
+        Lizenz-ID und Link, kein Schluessel, kein Name, keine E-Mail."""
+        self.env['ir.config_parameter'].sudo().set_param(
+            'web.base.url', 'https://odoo.example.com/')
+        license = self._license()
+        Notifier = type(self.env['wb.telegram.notifier'])
+        Key = type(license)
+        with patch.object(Notifier, 'send_message', return_value=True) as send, \
+                patch.object(Key, '_send_template'):
+            license._on_state_grace()
+            license._on_state_expired()
+            license.action_revoke(reason='Zahlung von Audit-Kunde GmbH offen')
+        self.assertEqual(send.call_count, 3)
+        for call in send.call_args_list:
+            message = call.args[-1]
+            self.assertIn('AUDIT · Lizenz-ID %s' % license.id, message)
+            self.assertIn(
+                'https://odoo.example.com/odoo/wb.license.key/%s' % license.id, message)
+            for verboten in (license.name, 'Audit-Kunde', 'audit@example.com'):
+                self.assertNotIn(verboten, message)
+        previews = self.env['wb.notification.log'].search([
+            ('license_id', '=', license.id), ('channel', '=', 'telegram')]).mapped('body_preview')
+        self.assertEqual(len(previews), 3)
+        for preview in previews:
+            self.assertNotIn(license.name, preview)
+            self.assertNotIn('Audit-Kunde', preview)
