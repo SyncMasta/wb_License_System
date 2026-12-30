@@ -392,6 +392,8 @@ _logger.warning(f"Failed activation: wrong_code for license {license.id}")
 | E-Mail-Adressen | res.partner, wb.license.trial.request | Art. 6.1.b / 6.1.f | Trial: 1 Jahr nach Expire |
 | USt-IDs | res.partner | Art. 6.1.c (Gesetzl. Pflicht) | Vertragsende + 10 Jahre |
 | IP-Adressen | wb.license.event | Art. 6.1.f (Berechtigtes Interesse) | 90 Tage (Cron `ir_cron_event_retention`, nullt `ip_address` und `user_agent`) |
+| E-Mail-Adresse als SHA-256 (Einwilligungsnachweis) | wb.license.event | Art. 7.1 (Nachweis der Einwilligung) | derzeit ohne Löschfrist, Frist im VVT festlegen |
+| Empfänger, Betreff, Vorschau, Fehlertext | wb.notification.log | Art. 6.1.f (Berechtigtes Interesse) | 400 Tage (Cron `ir_cron_event_retention`, Parameter `wb_subscription.retention_notification_log_days`) |
 | Lead-Data | crm.lead, wb.license.trial.request | Art. 6.1.a (Einwilligung) | 2 Jahre nach letztem Kontakt |
 | Lead-Data | wb.license.install | Art. 6.1.f (Berechtigtes Interesse) | 2 Jahre nach letztem Kontakt (Cron `ir_cron_install_retention`, leert die Kontaktfelder; `converted` ausgenommen) |
 
@@ -408,6 +410,7 @@ _logger.warning(f"Failed activation: wrong_code for license {license.id}")
    - Stripe (Payment)
    - Brevo (Email-Versand)
    - Telnyx (SMS, falls verwendet)
+   - Telegram (Alerts an den Admin). Die Meldungen tragen nur Ereignis, Produktcode, Lizenz-ID, Link, Belegnummern und Kennzahlen, keine Namen, E-Mail-Adressen, Domains oder Lizenzschlüssel.
 
 2. **Datenschutzerklärung** auf wissen-beratung.de:
    - Alle oben genannten Verarbeitungen aufgelistet
