@@ -446,12 +446,7 @@ class SaleOrder(models.Model):
                 attachments=cert_attachments,
             )
             key._send_template('wb_subscription.mail_template_activation_instructions')
-            key._send_telegram(
-                "💰 Neuer Kauf: {partner} — {product} ({key})",
-                partner=self.partner_id.name or '',
-                product=line.product_id.name,
-                key=key.name,
-            )
+            key._send_telegram("💰 Neuer Kauf, Lizenz ausgestellt.")
             geaendert = True
 
             del activation_code

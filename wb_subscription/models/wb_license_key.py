@@ -1011,10 +1011,7 @@ class WbLicenseKey(models.Model):
             details={'reason': reason or '(kein Grund angegeben)'},
         )
         self._send_template('wb_subscription.mail_template_license_revoked')
-        self._send_telegram(
-            "🚫 Lizenz revoked: {key} ({partner}) — Grund: {reason}",
-            key=self.name, partner=self.partner_id.name or '', reason=reason or '-',
-        )
+        self._send_telegram("🚫 Lizenz gesperrt (revoked).")
         return True
 
     def action_reactivate(self):
@@ -1740,9 +1737,8 @@ class WbLicenseKey(models.Model):
             details={'production_license': prod.name, 'order': order.name},
         )
         prod._send_telegram(
-            "⬆️ DEV-Lizenz {dev} ({partner}) umgewandelt in {prod}.",
-            dev=self.name, partner=self.partner_id.name or '', prod=prod.name,
-        )
+            "⬆️ DEV-Lizenz (Lizenz-ID {dev}) in diese Lizenz umgewandelt.",
+            dev=self.id)
         return prod
 
     def _release_dev_licenses(self, db_uuid):
@@ -1830,17 +1826,22 @@ class WbLicenseKey(models.Model):
     def _send_telegram(self, message_template, **format_kwargs):
         """Sendet Telegram-Alert an Tobias und protokolliert.
 
+        Telegram ist ein Dienst ausserhalb der EU: die Nachricht traegt weder
+        Namen, E-Mail-Adressen, Domains noch den Lizenzschluessel. Angehaengt
+        werden Produktcode, Lizenz-ID und der Link auf den Datensatz; alles
+        Weitere zeigt Odoo nach dem Login.
+
         Setzt voraus dass ir.config_parameter wb_subscription.telegram_token
         und .telegram_chat_id konfiguriert sind. Wenn nicht: silent skip
         (kein Fehler, nur Log-Warning).
         """
         self.ensure_one()
-        # Telegram rendert parse_mode=HTML: Werte (Firmennamen, Domains aus
-        # /check, Trial-Formular) escapen, die Vorlage selbst bleibt unveraendert.
+        # Telegram rendert parse_mode=HTML: Werte escapen, die Vorlage selbst
+        # bleibt unveraendert.
         message = message_template.format(**{
             name: html.escape(str(value), quote=False)
             for name, value in format_kwargs.items()
-        })
+        }) + self._wb_telegram_reference()
         notifier = self.env['wb.telegram.notifier']
         log = self.env['wb.notification.log'].sudo().create({
             'name': 'Telegram-Alert',
@@ -1861,6 +1862,21 @@ class WbLicenseKey(models.Model):
             _logger.exception("[wb_subscription] Telegram-Send fehlgeschlagen: %s", e)
             log.mark_failed(str(e))
 
+    def _wb_telegram_reference(self):
+        """Footer for Telegram alerts: product code, license ID, record link."""
+        self.ensure_one()
+        base_url = (self.env['ir.config_parameter'].sudo().get_param(
+            'web.base.url') or '').rstrip('/')
+        code = self.product_id.product_tmpl_id.wb_technical_code or '-'
+        footer = "\n%s · Lizenz-ID %s" % (html.escape(code, quote=False), self.id)
+        if not base_url:
+            # Ein relativer Pfad waere in Telegram kein Link.
+            _logger.warning(
+                "[wb_subscription] web.base.url fehlt, Telegram-Alert ohne Link.")
+            return footer
+        return footer + "\n%s/odoo/wb.license.key/%s" % (
+            html.escape(base_url, quote=False), self.id)
+
     # ----------------------------------------
     # Action-Hook-Erweiterungen (Mail-Notifications)
     # ----------------------------------------
@@ -1880,10 +1896,7 @@ class WbLicenseKey(models.Model):
             if rec.notified_grace_started_at:
                 continue
             rec._send_template('wb_subscription.mail_template_grace_started')
-            rec._send_telegram(
-                "🟡 Lizenz in Grace: {key} ({partner}) — Rechnung überfällig",
-                key=rec.name, partner=rec.partner_id.name or '',
-            )
+            rec._send_telegram("🟡 Lizenz in Grace, Rechnung überfällig.")
             rec.notified_grace_started_at = fields.Datetime.now()
 
     def _on_state_expired(self):
@@ -1891,10 +1904,7 @@ class WbLicenseKey(models.Model):
             if rec.notified_expired_at:
                 continue
             rec._send_template('wb_subscription.mail_template_license_expired')
-            rec._send_telegram(
-                "🔴 Lizenz expired: {key} ({partner})",
-                key=rec.name, partner=rec.partner_id.name or '',
-            )
+            rec._send_telegram("🔴 Lizenz abgelaufen (expired).")
             rec.notified_expired_at = fields.Datetime.now()
 
     # ----------------------------------------
@@ -2043,10 +2053,7 @@ class WbLicenseKey(models.Model):
 
             if age >= timedelta(days=30) and not rec.notified_activation_30d_at:
                 rec._send_template('wb_subscription.mail_template_activation_reminder_30d')
-                rec._send_telegram(
-                    "⚠️ Activation 30d offen: {key} ({partner})",
-                    key=rec.name, partner=rec.partner_id.name or '',
-                )
+                rec._send_telegram("⚠️ Aktivierung seit 30 Tagen offen.")
                 rec.notified_activation_30d_at = now
             elif age >= timedelta(days=7) and not rec.notified_activation_7d_at:
                 rec._send_template('wb_subscription.mail_template_activation_reminder_7d')
