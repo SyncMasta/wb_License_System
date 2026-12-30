@@ -646,9 +646,9 @@ class WbLicenseKey(models.Model):
         partner = self.partner_id
         if not partner.email:
             _logger.warning(
-                "[wb_subscription] Mailing-Subscribe fuer Lizenz %s "
-                "skipped — Partner %s hat keine Email.",
-                self.name, partner.display_name)
+                "[wb_subscription] Mailing-Subscribe fuer Lizenz-ID %s "
+                "skipped — Partner-ID %s hat keine Email.",
+                self.id, partner.id)
             return
         try:
             Contact = self.env['mailing.contact'].sudo()
@@ -670,21 +670,21 @@ class WbLicenseKey(models.Model):
                 if subscription.opt_out:
                     subscription.opt_out = False
                     _logger.info(
-                        "[wb_subscription] Re-subscribe %s in '%s' "
-                        "(war opt_out).", partner.email, mailing_list.name)
+                        "[wb_subscription] Re-subscribe Partner-ID %s in Liste-ID %s "
+                        "(war opt_out).", partner.id, mailing_list.id)
             else:
                 Subscription.create({
                     'contact_id': contact.id,
                     'list_id': mailing_list.id,
                 })
                 _logger.info(
-                    "[wb_subscription] Subscribe %s in '%s' "
-                    "(Lizenz %s aktiv).",
-                    partner.email, mailing_list.name, self.name)
+                    "[wb_subscription] Subscribe Partner-ID %s in Liste-ID %s "
+                    "(Lizenz-ID %s aktiv).",
+                    partner.id, mailing_list.id, self.id)
         except Exception as e:
             _logger.exception(
-                "[wb_subscription] Mailing-Subscribe fuer Lizenz %s "
-                "fehlgeschlagen: %s", self.name, e)
+                "[wb_subscription] Mailing-Subscribe fuer Lizenz-ID %s "
+                "fehlgeschlagen: %s", self.id, e)
 
     def _wb_unsubscribe_from_mailing_list(self):
         """Unsubscribed den Lizenznehmer per opt_out=True.
@@ -707,9 +707,9 @@ class WbLicenseKey(models.Model):
         ], limit=1)
         if other_active:
             _logger.info(
-                "[wb_subscription] Unsubscribe %s aus '%s' skipped — "
-                "Partner hat noch aktive Lizenz %s fuer dasselbe Produkt.",
-                self.partner_id.email, mailing_list.name, other_active.name)
+                "[wb_subscription] Unsubscribe Partner-ID %s aus Liste-ID %s skipped — "
+                "Partner hat noch aktive Lizenz-ID %s fuer dasselbe Produkt.",
+                self.partner_id.id, mailing_list.id, other_active.id)
             return
         try:
             Contact = self.env['mailing.contact'].sudo()
@@ -726,14 +726,14 @@ class WbLicenseKey(models.Model):
             if subscription and not subscription.opt_out:
                 subscription.opt_out = True
                 _logger.info(
-                    "[wb_subscription] Unsubscribe %s aus '%s' "
-                    "(Lizenz %s state=%s).",
-                    self.partner_id.email, mailing_list.name,
-                    self.name, self.state)
+                    "[wb_subscription] Unsubscribe Partner-ID %s aus Liste-ID %s "
+                    "(Lizenz-ID %s state=%s).",
+                    self.partner_id.id, mailing_list.id,
+                    self.id, self.state)
         except Exception as e:
             _logger.exception(
-                "[wb_subscription] Mailing-Unsubscribe fuer Lizenz %s "
-                "fehlgeschlagen: %s", self.name, e)
+                "[wb_subscription] Mailing-Unsubscribe fuer Lizenz-ID %s "
+                "fehlgeschlagen: %s", self.id, e)
 
     # ----------------------------------------
     # Auto-Bind (Zero-Touch-Aktivierung)
@@ -975,8 +975,8 @@ class WbLicenseKey(models.Model):
             },
         )
         _logger.info(
-            "[wb_subscription] NFR-Lizenz ausgestellt: %s (%s) für %s",
-            key.name, product_code, bound_domain,
+            "[wb_subscription] NFR-Lizenz ausgestellt: Lizenz-ID %s (%s).",
+            key.id, product_code,
         )
         return key
 
@@ -1217,8 +1217,8 @@ class WbLicenseKey(models.Model):
         if not self.product_id.wb_newsletter_list_id:
             _logger.info(
                 "[wb_subscription] Produkt %s hat keine Newsletter-Liste — "
-                "keine Bestätigungsmail für Lizenz %s.",
-                self.product_id.display_name, self.name)
+                "keine Bestätigungsmail für Lizenz-ID %s.",
+                self.product_id.display_name, self.id)
             return False
         template = self.env.ref(
             'wb_subscription.mail_template_newsletter_confirm', raise_if_not_found=False)
@@ -1248,8 +1248,8 @@ class WbLicenseKey(models.Model):
             'auto_delete': True,
         })
         _logger.info(
-            "[wb_subscription] Newsletter-Bestätigungsmail für Lizenz %s versendet.",
-            self.name)
+            "[wb_subscription] Newsletter-Bestätigungsmail für Lizenz-ID %s versendet.",
+            self.id)
         return True
 
     def _wb_newsletter_confirm(self, ip=None, user_agent=None):
@@ -1313,7 +1313,7 @@ class WbLicenseKey(models.Model):
         if MailingContact is None:
             _logger.info(
                 "[wb_subscription] mass_mailing nicht installiert — "
-                "Newsletter-Opt-In für Lizenz %s übersprungen.", self.name)
+                "Newsletter-Opt-In für Lizenz-ID %s übersprungen.", self.id)
             Event.log_event(
                 self, 'newsletter_optin_failed',
                 ip_address=ip, user_agent=user_agent,
@@ -1325,15 +1325,15 @@ class WbLicenseKey(models.Model):
         if not mlist:
             _logger.info(
                 "[wb_subscription] Produkt %s hat keine Newsletter-Liste — "
-                "Opt-In der Lizenz %s nicht eingetragen.",
-                self.product_id.display_name, self.name)
+                "Opt-In der Lizenz-ID %s nicht eingetragen.",
+                self.product_id.display_name, self.id)
             return False
 
         normalized = email_normalize(email)
         if not normalized:
             _logger.info(
-                "[wb_subscription] Newsletter-Opt-In der Lizenz %s: Adresse "
-                "ungültig, nicht eingetragen.", self.name)
+                "[wb_subscription] Newsletter-Opt-In der Lizenz-ID %s: Adresse "
+                "ungültig, nicht eingetragen.", self.id)
             return False
 
         # Exakter Vergleich ueber email_normalized: '=ilike' behandelte '_'
@@ -1506,8 +1506,8 @@ class WbLicenseKey(models.Model):
             # Key-Rotation ohne History, korruptes Feld: als "kein Secret"
             # behandeln statt den Request mit einer Exception zu killen.
             _logger.exception(
-                "[wb_subscription] API-Secret von %s nicht entschlüsselbar",
-                self.name)
+                "[wb_subscription] API-Secret von Lizenz-ID %s nicht entschlüsselbar",
+                self.id)
             return None
 
     def record_ping(self, ip=None, user_agent=None):
@@ -1626,8 +1626,8 @@ class WbLicenseKey(models.Model):
         self.env['wb.license.event'].log_event(self, 'activation_code_reissued')
         self._send_template('wb_subscription.mail_template_activation_instructions')
         _logger.info(
-            "[wb_subscription] Neuer Aktivierungscode fuer %s (Fenster bis %s).",
-            self.name, self.activation_expires_at)
+            "[wb_subscription] Neuer Aktivierungscode fuer Lizenz-ID %s (Fenster bis %s).",
+            self.id, self.activation_expires_at)
         return True
 
     def _dev_order_line(self):
