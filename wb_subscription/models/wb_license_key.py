@@ -1318,7 +1318,9 @@ class WbLicenseKey(models.Model):
             Event.log_event(
                 self, 'newsletter_optin_failed',
                 ip_address=ip, user_agent=user_agent,
-                details={'reason': 'mass_mailing_not_installed', 'email': email},
+                # Ohne Adresse: dieses Event faellt unter keine Loeschfrist,
+                # und fuer die Fehlersuche reicht der Grund.
+                details={'reason': 'mass_mailing_not_installed'},
             )
             return False
 
