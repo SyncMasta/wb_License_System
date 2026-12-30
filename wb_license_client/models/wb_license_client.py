@@ -578,8 +578,8 @@ class WbLicenseClient(models.AbstractModel):
         vals['max_users'] = max_users
         info.sudo().write(vals)
         _logger.info(
-            "[wb_license_client] Auto-Lookup %s: Match — Lizenz '%s' "
-            "automatisch gebunden.", product_code, key)
+            "[wb_license_client] Auto-Lookup %s: Match, Lizenz automatisch "
+            "gebunden.", product_code)
         return True
 
     @api.private
