@@ -240,4 +240,57 @@ class TestRpcExposure(TransactionCase):
         send.assert_called_once()
         message = send.call_args.args[-1]
         self.assertEqual(
-            message, '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co')
+            message, '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co'
+            + license._wb_telegram_reference())
+
+    def test_telegram_footer_without_base_url_has_no_relative_link(self):
+        self.env['ir.config_parameter'].sudo().set_str('web.base.url', False)
+        license = self._license()
+        self.assertEqual(license._wb_telegram_reference(), '\n%s · Lizenz-ID %s' % (
+            self.product_template.wb_technical_code, license.id))
+
+    def test_telegram_templates_use_no_personal_placeholders(self):
+        """Wache fuer alle Aufrufer: Vorlagen von _send_telegram duerfen nur
+        Lizenz-IDs und Daten einsetzen. Neue Platzhalter wie {partner} oder
+        {key} muessen hier bewusst freigegeben werden."""
+        import pathlib
+        import re
+        root = pathlib.Path(__file__).resolve().parent.parent
+        erlaubt = {'dev', 'until'}
+        aufrufe = 0
+        for path in list(root.glob('models/*.py')) + list(root.glob('wizards/*.py')):
+            quelle = path.read_text(encoding='utf-8')
+            for match in re.finditer(r'_send_telegram\(\s*((?:"[^"]*"\s*)+)', quelle):
+                aufrufe += 1
+                platzhalter = set(re.findall(r'\{(\w+)\}', match.group(1)))
+                self.assertLessEqual(platzhalter, erlaubt, '%s: %s' % (path.name, platzhalter))
+        self.assertGreaterEqual(aufrufe, 12, "Aufrufer nicht gefunden, Regex pruefen.")
+
+    def test_telegram_footer_id_and_link_without_key_or_name(self):
+        """Telegram liegt ausserhalb der EU: nur Ereignis, Produktcode,
+        Lizenz-ID und Link, kein Schluessel, kein Name, keine E-Mail."""
+        self.env['ir.config_parameter'].sudo().set_str(
+            'web.base.url', 'https://odoo.example.com/')
+        license = self._license()
+        Notifier = type(self.env['wb.telegram.notifier'])
+        Key = type(license)
+        with patch.object(Notifier, 'send_message', return_value=True) as send, \
+                patch.object(Key, '_send_template'):
+            license._on_state_grace()
+            license._on_state_expired()
+            license.action_revoke(reason='Zahlung von Audit-Kunde GmbH offen')
+        self.assertEqual(send.call_count, 3)
+        for call in send.call_args_list:
+            message = call.args[-1]
+            self.assertIn('%s · Lizenz-ID %s' % (
+                self.product_template.wb_technical_code, license.id), message)
+            self.assertIn(
+                'https://odoo.example.com/odoo/wb.license.key/%s' % license.id, message)
+            for verboten in (license.name, 'Audit-Kunde', 'audit@example.com'):
+                self.assertNotIn(verboten, message)
+        previews = self.env['wb.notification.log'].search([
+            ('license_id', '=', license.id), ('channel', '=', 'telegram')]).mapped('body_preview')
+        self.assertEqual(len(previews), 3)
+        for preview in previews:
+            self.assertNotIn(license.name, preview)
+            self.assertNotIn('Audit-Kunde', preview)

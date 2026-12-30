@@ -81,12 +81,7 @@ class WbLicenseMigrationRequest(models.Model):
                 },
             )
             rec._send_template('wb_subscription.mail_template_migration_requested')
-            rec.license_id._send_telegram(
-                "📦 Migration angefragt: {key} ({partner}) → {new_domain}",
-                key=rec.license_id.name,
-                partner=rec.partner_id.name or '',
-                new_domain=rec.new_domain or '-',
-            )
+            rec.license_id._send_telegram("📦 Migration angefragt.")
         return records
 
     def action_approve(self):

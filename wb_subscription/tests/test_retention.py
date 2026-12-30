@@ -72,6 +72,31 @@ class TestEventRetention(TransactionCase):
                 self.Event._cron_apply_retention()
                 self.assertTrue(ev.exists(), "%s wurde faelschlich geloescht" % typ)
 
+    def _protokoll(self, tage_alt):
+        log = self.env['wb.notification.log'].sudo().create({
+            'name': 'Test', 'channel': 'email', 'recipient': 'kunde@example.com'})
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE wb_notification_log SET create_date = %s WHERE id = %s",
+            (fields.Datetime.now() - timedelta(days=tage_alt), log.id),
+        )
+        return log.id
+
+    def test_altes_versandprotokoll_wird_geloescht_junges_bleibt(self):
+        Log = self.env['wb.notification.log'].sudo()
+        alt = self._protokoll(401)
+        jung = self._protokoll(399)
+        self.Event._cron_apply_retention()
+        self.assertFalse(Log.browse(alt).exists())
+        self.assertTrue(Log.browse(jung).exists())
+
+    def test_versandprotokoll_frist_null_schaltet_ab(self):
+        self.env['ir.config_parameter'].sudo().set_str(
+            'wb_subscription.retention_notification_log_days', '0')
+        alt = self._protokoll(9999)
+        self.Event._cron_apply_retention()
+        self.assertTrue(self.env['wb.notification.log'].sudo().browse(alt).exists())
+
     def test_frist_ist_konfigurierbar(self):
         self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_event_pii_days', '10')
