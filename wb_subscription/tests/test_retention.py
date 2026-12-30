@@ -91,7 +91,7 @@ class TestEventRetention(TransactionCase):
         self.assertTrue(Log.browse(jung).exists())
 
     def test_versandprotokoll_frist_null_schaltet_ab(self):
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'wb_subscription.retention_notification_log_days', '0')
         alt = self._protokoll(9999)
         self.Event._cron_apply_retention()

@@ -1865,8 +1865,8 @@ class WbLicenseKey(models.Model):
     def _wb_telegram_reference(self):
         """Footer for Telegram alerts: product code, license ID, record link."""
         self.ensure_one()
-        base_url = (self.env['ir.config_parameter'].sudo().get_param(
-            'web.base.url') or '').rstrip('/')
+        base_url = self.env['ir.config_parameter'].sudo().get_str(
+            'web.base.url').rstrip('/')
         code = self.product_id.product_tmpl_id.wb_technical_code or '-'
         footer = "\n%s · Lizenz-ID %s" % (html.escape(code, quote=False), self.id)
         if not base_url:

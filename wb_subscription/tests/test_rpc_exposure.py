@@ -244,7 +244,7 @@ class TestRpcExposure(TransactionCase):
             + license._wb_telegram_reference())
 
     def test_telegram_footer_without_base_url_has_no_relative_link(self):
-        self.env['ir.config_parameter'].sudo().set_param('web.base.url', '')
+        self.env['ir.config_parameter'].sudo().set_str('web.base.url', False)
         license = self._license()
         self.assertEqual(license._wb_telegram_reference(), '\n%s · Lizenz-ID %s' % (
             self.product_template.wb_technical_code, license.id))
@@ -269,7 +269,7 @@ class TestRpcExposure(TransactionCase):
     def test_telegram_footer_id_and_link_without_key_or_name(self):
         """Telegram liegt ausserhalb der EU: nur Ereignis, Produktcode,
         Lizenz-ID und Link, kein Schluessel, kein Name, keine E-Mail."""
-        self.env['ir.config_parameter'].sudo().set_param(
+        self.env['ir.config_parameter'].sudo().set_str(
             'web.base.url', 'https://odoo.example.com/')
         license = self._license()
         Notifier = type(self.env['wb.telegram.notifier'])
