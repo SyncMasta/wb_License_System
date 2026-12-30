@@ -44,7 +44,10 @@ def migrate(cr, version):
             continue
         if not isinstance(details, dict) or 'email' not in details:
             continue
-        details.update(key_model._wb_email_proof(details.pop('email')))
+        email = details.pop('email')
+        # Der Writer schrieb immer Text; alles andere ergibt keinen Nachweis.
+        if isinstance(email, str):
+            details.update(key_model._wb_email_proof(email))
         event.write({
             'details': json.dumps(details, ensure_ascii=False) if details else False,
         })

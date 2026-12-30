@@ -132,7 +132,22 @@ class TestActivationConsents(TransactionCase):
                 ('license_id', '=', license.id), ('event_type', '=', event_type)])
             self.assertEqual(len(event), 1, event_type)
             self.assertEqual(json.loads(event.details), expected, event_type)
+            self.assertNotIn('admin@', event.details.lower(), event_type)
             self.assertNotIn('kunde.example.com', event.details.lower(), event_type)
+
+    def test_confirmation_hash_matches_request_hash(self):
+        """Anfrage und Bestaetigung belegen dieselbe Adresse."""
+        self._newsletter_setup()
+        license = self._request_newsletter('Gleich@Kunde.de', 'db-uuid-gleich')
+        self.assertTrue(license._wb_newsletter_confirm())
+        Event = self.env['wb.license.event']
+        angefragt = Event.search([('license_id', '=', license.id),
+                                  ('event_type', '=', 'newsletter_optin_requested')])
+        bestaetigt = Event.search([('license_id', '=', license.id),
+                                   ('event_type', '=', 'newsletter_optin')])
+        self.assertEqual(json.loads(angefragt.details), json.loads(bestaetigt.details))
+        self.assertEqual(json.loads(bestaetigt.details), {
+            'email_sha256': hashlib.sha256(b'gleich@kunde.de').hexdigest()})
 
     def test_consent_events_without_address_have_no_details(self):
         license, code = self._make_issued_license()
@@ -156,6 +171,7 @@ class TestActivationConsents(TransactionCase):
         fremd = Event.log_event(license, 'auto_bind_lookup_failed', details={
             'email': 'fremd@kunde.de'})
         kaputt = Event.log_event(license, 'privacy_accepted', details='kein JSON')
+        zahl = Event.log_event(license, 'eula_accepted', details={'email': 42})
         path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                             'migrations', '19.0.2.19.3', 'post-migration.py')
         spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_19_3', path)
@@ -165,7 +181,7 @@ class TestActivationConsents(TransactionCase):
         alt['eula_accepted'].invalidate_recordset(['details'])
         self.assertIn('Alt@Kunde.de', alt['eula_accepted'].details)
         expected = {'email_sha256': hashlib.sha256(b'alt@kunde.de').hexdigest()}
-        alle = leer | fremd | kaputt
+        alle = leer | fremd | kaputt | zahl
         for event in alt.values():
             alle |= event
         for _lauf in range(2):  # idempotent
@@ -177,6 +193,7 @@ class TestActivationConsents(TransactionCase):
             self.assertIn('fremd@kunde.de', fremd.details,
                           "Andere Event-Typen fasst die Migration nicht an.")
             self.assertEqual(kaputt.details, 'kein JSON')
+            self.assertFalse(zahl.details, "Kein Text, kein Nachweis.")
 
     def test_activate_without_consents_skips_persistence(self):
         # Backwards-Compat: alter Pfad ohne consents=...
