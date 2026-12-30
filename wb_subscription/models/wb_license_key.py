@@ -1151,9 +1151,24 @@ class WbLicenseKey(models.Model):
             vals['newsletter_optin_email'] = (consents['email'] or '').strip()
         return vals
 
+    @api.model
+    def _wb_email_proof(self, email):
+        """Event details for an e-mail address: SHA-256 of the normalized
+        address, never the address itself.
+
+        Audit events have no deletion period. The hash still proves which
+        address consented (compare against the hash of a given address).
+        :return: dict for ``details``, empty without a usable address
+        """
+        normalized = email_normalize(email or '') or ''
+        if not normalized:
+            return {}
+        return {'email_sha256': hashlib.sha256(normalized.encode()).hexdigest()}
+
     def _log_consent_events(self, consents, ip, user_agent, domain, db_uuid):
         """Schreibt einen Audit-Event-Eintrag pro bestätigtem Consent."""
         Event = self.env['wb.license.event']
+        proof = self._wb_email_proof(consents.get('email'))
         mapping = [
             ('eula', 'eula_accepted'),
             ('terms', 'terms_accepted'),
@@ -1166,14 +1181,14 @@ class WbLicenseKey(models.Model):
                     self, event_type,
                     ip_address=ip, user_agent=user_agent,
                     domain=domain, db_uuid=db_uuid,
-                    details={'email': consents.get('email') or ''},
+                    details=proof or None,
                 )
         if consents.get('newsletter') and consents.get('email'):
             Event.log_event(
                 self, 'newsletter_optin_requested',
                 ip_address=ip, user_agent=user_agent,
                 domain=domain, db_uuid=db_uuid,
-                details={'email': consents['email']},
+                details=proof or None,
             )
 
     # ---------------------------------------------- Newsletter Double-Opt-In
@@ -1268,10 +1283,9 @@ class WbLicenseKey(models.Model):
         # oeffentlichen Route ohne Benutzer (Token wurde vorher geprueft).
         self.sudo().write({'newsletter_optin_at': fields.Datetime.now()})
         # Nachweis ohne Klartext: Hash der bestaetigten Adresse
-        normalized = email_normalize(self.newsletter_optin_email or '') or ''
         self.env['wb.license.event'].sudo().log_event(
             self, 'newsletter_optin', ip_address=ip, user_agent=user_agent,
-            details={'email_sha256': hashlib.sha256(normalized.encode()).hexdigest()})
+            details=self._wb_email_proof(self.newsletter_optin_email) or None)
         return True
 
     @api.model
