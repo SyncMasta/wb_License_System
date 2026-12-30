@@ -1,6 +1,6 @@
 {
     'name': 'WB License Client',
-    'version': '20.0.2.9.2',
+    'version': '20.0.2.9.3',
     'category': 'Technical',
     'summary': 'Lizenz-Client für WISSEN BERATUNG Produkt-Module',
     'description': """
