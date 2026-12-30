@@ -110,6 +110,7 @@
                 <thead>
                     <tr>
                         <th>Version</th>
+                        <th>Odoo</th>
                         <th>Veröffentlicht</th>
                         <th>Status</th>
                         <th class="text-end">Download</th>
@@ -124,6 +125,12 @@
                                     <i class="oi oi-filled" data-icon="star"/> Aktuell
                                 </span>
                             </t>
+                        </td>
+                        <td>
+                            <t t-if="release.odoo_series">
+                                <span t-out="release.odoo_series"/>
+                            </t>
+                            <t t-else="">—</t>
                         </td>
                         <td>
                             <t t-if="release.released_at">

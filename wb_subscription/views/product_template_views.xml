@@ -86,6 +86,7 @@
                                   decoration-muted="state == 'archived'"
                                   decoration-info="state == 'draft'">
                                 <field name="version"/>
+                                <field name="odoo_series"/>
                                 <field name="state" widget="badge"
                                        decoration-success="state == 'published'"
                                        decoration-muted="state == 'archived'"

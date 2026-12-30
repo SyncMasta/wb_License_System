@@ -36,6 +36,8 @@ from odoo import http
 from odoo.http import request
 from odoo.addons.portal.controllers.portal import CustomerPortal
 
+from ..models.wb_product_release import series_sort_key
+
 _logger = logging.getLogger(__name__)
 
 
@@ -59,12 +61,14 @@ def _user_can_download(user, license):
 
 
 def _published_releases(product_tmpl):
-    """Alle published Releases eines Produkts, current zuerst, dann nach Datum."""
+    """Alle published Releases eines Produkts: neueste Odoo-Serie zuerst,
+    darin current zuerst, dann nach Datum."""
     releases = product_tmpl.wb_release_ids.filtered(
         lambda r: r.state == 'published' and r.attachment_id)
     return releases.sorted(
-        key=lambda r: (not r.is_current, -(r.released_at.timestamp()
-                                          if r.released_at else 0)))
+        key=lambda r: (tuple(-p for p in series_sort_key(r.odoo_series)),
+                       not r.is_current,
+                       -(r.released_at.timestamp() if r.released_at else 0)))
 
 
 class WbPortalDownloads(CustomerPortal):
@@ -128,11 +132,12 @@ class WbPortalDownloads(CustomerPortal):
         rows = []
         for license in licenses:
             tmpl = license.product_id.product_tmpl_id
-            current = tmpl.wb_current_release_id
+            # Je Odoo-Serie eine aktuelle Version, z. B. "20.0.1.0.0, 19.0.1.3.0"
+            currents = tmpl._wb_current_releases()
             rows.append({
                 'license': license,
                 'product_name': license.product_id.name,
-                'current_version': current.version if current else '-',
+                'current_version': ', '.join(currents.mapped('version')) or '-',
                 'release_count': len(_published_releases(tmpl)),
             })
         return request.render('wb_subscription.portal_my_downloads', {
