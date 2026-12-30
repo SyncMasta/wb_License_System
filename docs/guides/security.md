@@ -410,7 +410,7 @@ _logger.warning(f"Failed activation: wrong_code for license {license.id}")
    - Stripe (Payment)
    - Brevo (Email-Versand)
    - Telnyx (SMS, falls verwendet)
-   - Telegram (Alerts an den Admin). Die Meldungen tragen nur Ereignis, Produktcode, Lizenz-ID und Link, keine Namen, E-Mail-Adressen, Domains oder Lizenzschlüssel.
+   - Telegram (Alerts an den Admin). Die Meldungen tragen nur Ereignis, Produktcode, Lizenz-ID, Link, Belegnummern und Kennzahlen, keine Namen, E-Mail-Adressen, Domains oder Lizenzschlüssel.
 
 2. **Datenschutzerklärung** auf wissen-beratung.de:
    - Alle oben genannten Verarbeitungen aufgelistet

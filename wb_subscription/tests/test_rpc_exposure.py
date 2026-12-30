@@ -239,8 +239,32 @@ class TestRpcExposure(TransactionCase):
                 "<b>Trial:</b> {company}", company='<a href="x">Böse</a> & Co')
         send.assert_called_once()
         message = send.call_args.args[-1]
-        self.assertTrue(message.startswith(
-            '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co\n'), message)
+        self.assertEqual(
+            message, '<b>Trial:</b> &lt;a href="x"&gt;Böse&lt;/a&gt; &amp; Co'
+            + license._wb_telegram_reference())
+
+    def test_telegram_footer_without_base_url_has_no_relative_link(self):
+        self.env['ir.config_parameter'].sudo().set_param('web.base.url', '')
+        license = self._license()
+        self.assertEqual(license._wb_telegram_reference(),
+                         '\nAUDIT · Lizenz-ID %s' % license.id)
+
+    def test_telegram_templates_use_no_personal_placeholders(self):
+        """Wache fuer alle Aufrufer: Vorlagen von _send_telegram duerfen nur
+        Lizenz-IDs und Daten einsetzen. Neue Platzhalter wie {partner} oder
+        {key} muessen hier bewusst freigegeben werden."""
+        import pathlib
+        import re
+        root = pathlib.Path(__file__).resolve().parent.parent
+        erlaubt = {'dev', 'until'}
+        aufrufe = 0
+        for path in list(root.glob('models/*.py')) + list(root.glob('wizards/*.py')):
+            quelle = path.read_text(encoding='utf-8')
+            for match in re.finditer(r'_send_telegram\(\s*((?:"[^"]*"\s*)+)', quelle):
+                aufrufe += 1
+                platzhalter = set(re.findall(r'\{(\w+)\}', match.group(1)))
+                self.assertLessEqual(platzhalter, erlaubt, '%s: %s' % (path.name, platzhalter))
+        self.assertGreaterEqual(aufrufe, 12, "Aufrufer nicht gefunden, Regex pruefen.")
 
     def test_telegram_footer_id_and_link_without_key_or_name(self):
         """Telegram liegt ausserhalb der EU: nur Ereignis, Produktcode,

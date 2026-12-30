@@ -133,7 +133,8 @@ class WbLicenseEvent(models.Model):
            Aussagewert mehr. Alle anderen Event-Typen bleiben erhalten.
         4. Nach 400 Tagen werden Eintraege im Versandprotokoll
            ``wb.notification.log`` geloescht (Empfaenger, Betreff, Vorschau,
-           Fehlertext). Der Nachweis eines Vorgangs steht im Event-Log.
+           Fehlertext). Danach ist nicht mehr belegbar, dass eine Mitteilung
+           verschickt wurde. Reicht das nicht, Frist per Parameter erhoehen.
 
         Laeuft komplett in try/except: ein Cron, der wirft, wird von Odoo nach
         fuenf Fehlversuchen deaktiviert — dann waechst die Tabelle still

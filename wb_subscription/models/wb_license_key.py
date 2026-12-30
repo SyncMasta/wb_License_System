@@ -1869,8 +1869,13 @@ class WbLicenseKey(models.Model):
         base_url = (self.env['ir.config_parameter'].sudo().get_param(
             'web.base.url') or '').rstrip('/')
         code = self.product_id.product_tmpl_id.wb_technical_code or '-'
-        return "\n%s · Lizenz-ID %s\n%s/odoo/wb.license.key/%s" % (
-            html.escape(code, quote=False), self.id,
+        footer = "\n%s · Lizenz-ID %s" % (html.escape(code, quote=False), self.id)
+        if not base_url:
+            # Ein relativer Pfad waere in Telegram kein Link.
+            _logger.warning(
+                "[wb_subscription] web.base.url fehlt, Telegram-Alert ohne Link.")
+            return footer
+        return footer + "\n%s/odoo/wb.license.key/%s" % (
             html.escape(base_url, quote=False), self.id)
 
     # ----------------------------------------

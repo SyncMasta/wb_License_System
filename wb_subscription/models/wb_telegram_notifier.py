@@ -58,7 +58,9 @@ class WbTelegramNotifier(models.AbstractModel):
 
         WICHTIG: Niemals Activation-Codes oder Klartext-Secrets in `message`
         einbetten. Die Nachricht landet in Telegram-Servern und im
-        wb.notification.log.
+        wb.notification.log. Telegram liegt ausserhalb der EU: auch keine
+        Namen, E-Mail-Adressen, Domains oder Lizenzschluessel, sondern
+        Lizenz-IDs, Belegnummern und Zahlen.
 
         Signatur-Hinweis: Diese standalone-Variante teilt sich den _name
         'wb.telegram.notifier' bewusst mit dem gleichnamigen Modell aus
