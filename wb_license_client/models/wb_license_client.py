@@ -665,9 +665,12 @@ class WbLicenseClient(models.AbstractModel):
         if status == 200 and data and data.get('status') == 'ok':
             info.sudo().write({'last_install_announce_at': fields.Datetime.now()})
             return True
+        # Nur den Fehlercode loggen, nie die ganze Antwort: ein fremder oder
+        # kuenftiger Server koennte darin Lizenzdaten zurueckgeben.
         _logger.info(
             "[wb_license_client] Announce für %s lief durch, Server-Antwort: "
-            "status=%s data=%s", product_code, status, data)
+            "status=%s error=%s", product_code, status,
+            data.get('error') if isinstance(data, dict) else None)
         return False
 
     @api.model

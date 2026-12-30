@@ -232,6 +232,8 @@ class TestMailingListSync(TransactionCase):
         ausgabe = '\n'.join(logs.output)
         self.assertIn('Lizenz-ID %s' % license.id, ausgabe)
         self.assertIn('Partner-ID %s' % ohne_mail.id, ausgabe)
+        self.assertIn('Re-subscribe Partner-ID %s' % self.partner.id, ausgabe)
+        self.assertIn('Unsubscribe Partner-ID %s' % self.partner.id, ausgabe)
         for geheim in (license.name, ohne.name, self.partner.email,
                        self.partner.name, ohne_mail.name):
             self.assertNotIn(geheim, ausgabe)
