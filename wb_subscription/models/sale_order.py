@@ -342,13 +342,13 @@ class SaleOrder(models.Model):
             if existing and period_end:
                 if existing.state in ('revoked', 'cancelled'):
                     _logger.info(
-                        "[wb_subscription] Key %s ist %s — keine Auto-Reaktivierung "
-                        "auf Order %s.", existing.name, existing.state, self.name)
+                        "[wb_subscription] Lizenz-ID %s ist %s — keine Auto-Reaktivierung "
+                        "auf Order %s.", existing.id, existing.state, self.name)
                     continue
                 if existing.valid_to and existing.valid_to >= period_end:
                     _logger.info(
-                        "[wb_subscription] Order %s: Key %s gilt schon bis %s "
-                        "(Periode bis %s).", self.name, existing.name,
+                        "[wb_subscription] Order %s: Lizenz-ID %s gilt schon bis %s "
+                        "(Periode bis %s).", self.name, existing.id,
                         existing.valid_to, period_end)
                     continue
                 existing.action_renew(new_valid_to=period_end)
@@ -367,15 +367,15 @@ class SaleOrder(models.Model):
                 if existing.state in ('issued', 'active', 'grace') and not issued_abgelaufen:
                     _logger.info(
                         "[wb_subscription] Mid-cycle Payment auf Order %s — "
-                        "Key %s (state=%s) bleibt unverändert.",
-                        self.name, existing.name, existing.state)
+                        "Lizenz-ID %s (state=%s) bleibt unverändert.",
+                        self.name, existing.id, existing.state)
                     continue
                 if existing.state == 'expired' or issued_abgelaufen:
                     new_valid_to = self._wb_compute_valid_to()
                     _logger.info(
                         "[wb_subscription] Year-Rollover auf Order %s — "
-                        "Key %s (activated_at=%s) wird auf %s verlängert.",
-                        self.name, existing.name, bool(existing.activated_at),
+                        "Lizenz-ID %s (activated_at=%s) wird auf %s verlängert.",
+                        self.name, existing.id, bool(existing.activated_at),
                         new_valid_to)
                     existing.action_renew(new_valid_to=new_valid_to)
                     if issued_abgelaufen:
@@ -385,8 +385,8 @@ class SaleOrder(models.Model):
                     continue
                 # revoked / cancelled → bewusst abgeschaltet
                 _logger.info(
-                    "[wb_subscription] Key %s ist %s — keine Auto-Reaktivierung "
-                    "auf Order %s.", existing.name, existing.state, self.name)
+                    "[wb_subscription] Lizenz-ID %s ist %s — keine Auto-Reaktivierung "
+                    "auf Order %s.", existing.id, existing.state, self.name)
                 continue
 
             if dev_of:
@@ -437,8 +437,8 @@ class SaleOrder(models.Model):
                 key.action_generate_certificate_pdf()
             except Exception as e:
                 _logger.exception(
-                    "[wb_subscription] Cert-Auto-Generate für %s fehlgeschlagen: %s",
-                    key.name, e)
+                    "[wb_subscription] Cert-Auto-Generate für Lizenz-ID %s fehlgeschlagen: %s",
+                    key.id, e)
 
             cert_attachments = key.certificate_ids.ids
             key._send_template(

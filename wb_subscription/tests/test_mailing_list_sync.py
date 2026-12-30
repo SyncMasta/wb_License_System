@@ -212,3 +212,26 @@ class TestMailingListSync(TransactionCase):
         self.assertFalse(sub.opt_out,
             "Solange noch eine active/grace-Lizenz fuer (partner, product) "
             "existiert, darf nicht unsubscribed werden.")
+
+    # ------------------------------------------------ Logs ohne Schluessel und PII
+
+    def test_logs_without_key_or_personal_data(self):
+        """Subscribe, Re-Subscribe, Unsubscribe und der Fall ohne E-Mail loggen
+        nur IDs: weder den Lizenzschluessel noch E-Mail oder Namen des Partners."""
+        logger = 'odoo.addons.wb_subscription.models.wb_license_key'
+        product = self._make_product(code='LOG1')
+        ohne_mail = self.env['res.partner'].create({'name': 'Ohne-Mail-Kunde KG'})
+        with self.assertLogs(logger, level='INFO') as logs:
+            license = self._make_license(product, state='active')
+            license._wb_subscribe_to_mailing_list()
+            license.write({'state': 'expired'})
+            license.write({'state': 'active'})  # Re-Subscribe (opt_out war gesetzt)
+            license.write({'state': 'revoked'})
+            ohne = self._make_license(product, partner=ohne_mail, state='active')
+            ohne._wb_subscribe_to_mailing_list()
+        ausgabe = '\n'.join(logs.output)
+        self.assertIn('Lizenz-ID %s' % license.id, ausgabe)
+        self.assertIn('Partner-ID %s' % ohne_mail.id, ausgabe)
+        for geheim in (license.name, ohne.name, self.partner.email,
+                       self.partner.name, ohne_mail.name):
+            self.assertNotIn(geheim, ausgabe)
