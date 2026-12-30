@@ -170,3 +170,40 @@ class TestLicenseInfo(TransactionCase):
             Client._do_ping(info, 'TEST', 'WB-TEST-abcdef12AB')
         self.assertIs(sent[0]['is_neutralized'], False)
         self.assertIs(sent[1]['is_neutralized'], True)
+
+
+@tagged('wb_license_client', 'wb_license_info')
+class TestUpdateAvailableSeries(TransactionCase):
+    """Update-Hinweis nur innerhalb der eigenen Odoo-Serie (DECISIONS.md #109)."""
+
+    def _info(self, latest):
+        # Der Client selbst ist sicher installiert: seine Version ist die
+        # "installierte" Vergleichsversion.
+        return self.env['wb.license.info'].create({
+            'product_code': 'TEST',
+            'company_id': self.env.company.id,
+            'state': 'active',
+            'module_technical_name': 'wb_license_client',
+            'latest_module_version': latest,
+        })
+
+    def _installed(self):
+        return self.env['ir.module.module'].search(
+            [('name', '=', 'wb_license_client')]).latest_version
+
+    def _series(self):
+        return '.'.join(self._installed().split('.')[:2])
+
+    def test_newer_version_same_series_is_update(self):
+        info = self._info(self._series() + '.99.0.0')
+        self.assertTrue(info.update_available)
+
+    def test_other_series_is_no_update(self):
+        major = int(self._series().split('.')[0])
+        info = self._info('%d.0.1.0.0' % (major + 1))
+        self.assertFalse(info.update_available)
+        info.latest_module_version = '%d.0.99.0.0' % (major - 1)
+        self.assertFalse(info.update_available)
+
+    def test_same_version_is_no_update(self):
+        self.assertFalse(self._info(self._installed()).update_available)

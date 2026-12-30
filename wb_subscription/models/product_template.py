@@ -10,6 +10,8 @@ import re
 from odoo import _, api, fields, models
 from odoo.exceptions import ValidationError
 
+from .wb_product_release import series_sort_key
+
 _logger = logging.getLogger(__name__)
 
 # 4 alphanumerische Großbuchstaben/Ziffern. Ziffern erlauben Versions-Suffixe
@@ -54,26 +56,28 @@ class ProductTemplate(models.Model):
         'wb.product.release', 'product_tmpl_id',
         string='Modul-Releases',
         help="Versionierte Tarballs des Lizenz-Produkts. "
-             "Pro Produkt wird genau eine Release als 'is_current' geführt "
-             "und vom täglichen Lizenz-Ping ausgeliefert.",
+             "Pro Produkt und Odoo-Serie wird genau eine Release als "
+             "'is_current' geführt und vom täglichen Lizenz-Ping an Kunden "
+             "derselben Serie ausgeliefert.",
     )
     wb_current_release_id = fields.Many2one(
         'wb.product.release',
-        string='Aktuelle Release',
+        string='Aktuelle Release (neueste Serie)',
         compute='_compute_wb_current_release_id',
         store=True,
         index=True,
-        help="Release mit is_current=True. Source of Truth für "
-             "wb_latest_module_version und wb_has_downloadable_tarball.",
+        help="Aktuelle Release der neuesten Odoo-Serie, die eine hat; nur "
+             "zur Anzeige. "
+             "Der Lizenz-Ping nimmt die aktuelle Release der Serie des "
+             "Kunden (_wb_current_release).",
     )
     wb_latest_module_version = fields.Char(
         string='Aktuelle Modul-Version',
         compute='_compute_wb_latest_module_version',
         store=True,
-        help="Version der aktuellen Release. Wird vom täglichen Lizenz-Ping "
-             "an die Kunden ausgeliefert; wenn die installierte Version "
-             "kleiner ist, zeigt das Pro-Modul beim Kunden einen "
-             "'Update verfügbar'-Hinweis. Leer = keine Update-Anzeige.",
+        help="Version der aktuellen Release der neuesten Odoo-Serie, nur "
+             "zur Anzeige. Der Lizenz-Ping meldet jedem Kunden die aktuelle "
+             "Release seiner eigenen Serie.",
     )
     wb_has_downloadable_tarball = fields.Boolean(
         string='Tarball verfügbar',
@@ -97,12 +101,24 @@ class ProductTemplate(models.Model):
         # der Variante erneut, damit die Inverse die Variante erreicht.
         return super()._get_related_fields_variant_template() + ['wb_max_users']
 
-    @api.depends('wb_release_ids.is_current', 'wb_release_ids.state')
+    def _wb_current_releases(self):
+        """Aktuelle Releases je Odoo-Serie, neueste Serie zuerst."""
+        self.ensure_one()
+        return self.wb_release_ids.filtered(
+            lambda r: r.is_current and r.state == 'published'
+        ).sorted(lambda r: series_sort_key(r.odoo_series), reverse=True)
+
+    def _wb_current_release(self, series):
+        """Aktuelle Release einer Odoo-Serie (False = ohne Serie) oder leer."""
+        self.ensure_one()
+        return self._wb_current_releases().filtered(
+            lambda r: r.odoo_series == series)[:1]
+
+    @api.depends('wb_release_ids.is_current', 'wb_release_ids.state',
+                 'wb_release_ids.odoo_series')
     def _compute_wb_current_release_id(self):
         for rec in self:
-            current = rec.wb_release_ids.filtered(
-                lambda r: r.is_current and r.state == 'published')
-            rec.wb_current_release_id = current[:1]
+            rec.wb_current_release_id = rec._wb_current_releases()[:1]
 
     @api.depends('wb_current_release_id', 'wb_current_release_id.version',
                  'wb_current_release_id.has_attachment')

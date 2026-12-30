@@ -1,9 +1,11 @@
 """Versionierte Releases von Lizenz-Produkt-Modulen.
 
 Source of Truth für „welcher Tarball liegt für welche Version bereit".
-Pro ``product.template`` darf zu jeder Zeit höchstens eine Release auf
-``is_current=True`` stehen — diese wird vom täglichen Lizenz-Ping als
-neueste Version ausgeliefert.
+Pro ``product.template`` und Odoo-Serie (19.0, 20.0, ...) darf zu jeder Zeit
+höchstens eine Release auf ``is_current=True`` stehen — diese wird vom
+täglichen Lizenz-Ping Kunden derselben Serie als neueste Version
+ausgeliefert (DECISIONS.md #109). Ein 19er-Kunde bekommt nie einen
+20er-Tarball angeboten und umgekehrt.
 
 Ältere Releases bleiben mit ``state='published'`` weiter über das
 Kunden-Portal abrufbar (Rollback-Szenario), bis sie auf ``archived``
@@ -12,9 +14,11 @@ gesetzt werden.
 
 import base64
 import logging
+import re
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import SQL
 
 _logger = logging.getLogger(__name__)
 
@@ -24,6 +28,27 @@ RELEASE_STATES = [
     ('published', 'Veröffentlicht'),
     ('archived', 'Archiviert'),
 ]
+
+
+# Odoo-Modulversion: <Serie>.<x>.<y>.<z>, z. B. 19.0.1.2.0. Andere Formate
+# (PHP-Client "1.4.0") haben keine Serie.
+_ODOO_VERSION_RE = re.compile(r'^(\d{2}\.0)\.\d+\.\d+\.\d+$')
+
+
+def odoo_series(version):
+    """Odoo-Serie einer Modulversion: '19.0.1.2.0' -> '19.0', sonst False.
+
+    Nimmt auch ungepruefte Eingaben aus der Lizenz-API entgegen.
+    """
+    if not isinstance(version, str):
+        return False
+    match = _ODOO_VERSION_RE.match(version.strip())
+    return match.group(1) if match else False
+
+
+def series_sort_key(series):
+    """Sortierschluessel fuer Serien: (20, 0) > (19, 0) > ohne Serie."""
+    return tuple(int(part) for part in series.split('.')) if series else (0,)
 
 
 class WbProductRelease(models.Model):
@@ -69,6 +94,14 @@ class WbProductRelease(models.Model):
         default=fields.Datetime.now,
         index=True,
     )
+    odoo_series = fields.Char(
+        string='Odoo-Serie',
+        compute='_compute_odoo_series',
+        store=True,
+        index=True,
+        help="Aus der Version abgeleitet, z. B. '19.0'. Leer bei Versionen "
+             "ohne Odoo-Präfix (PHP-Client). 'Aktuell' gilt je Serie.",
+    )
     state = fields.Selection(
         RELEASE_STATES,
         required=True,
@@ -77,9 +110,10 @@ class WbProductRelease(models.Model):
     )
     is_current = fields.Boolean(
         index=True,
-        help="Genau eine Release pro Produkt darf 'is_current' sein. "
-             "Diese Release wird vom Lizenz-Ping als neueste Version "
-             "ausgeliefert. Wird durch action_set_current gesetzt.",
+        help="Genau eine Release pro Produkt und Odoo-Serie darf "
+             "'is_current' sein. Diese Release meldet der Lizenz-Ping "
+             "Kunden derselben Serie als neueste Version. Wird durch "
+             "action_set_current gesetzt.",
     )
     changelog = fields.Html(
         string='Changelog',
@@ -114,12 +148,25 @@ class WbProductRelease(models.Model):
             label = tmpl.wb_module_technical_name or tmpl.name or '?'
             rec.display_name = f"{label} {rec.version or '?'}"
 
+    @api.depends('version')
+    def _compute_odoo_series(self):
+        for rec in self:
+            rec.odoo_series = odoo_series(rec.version)
+
+    def _same_series_domain(self):
+        self.ensure_one()
+        return [
+            ('product_tmpl_id', '=', self.product_tmpl_id.id),
+            ('odoo_series', '=', self.odoo_series),
+            ('id', '!=', self.id),
+        ]
+
     @api.depends('attachment_id')
     def _compute_has_attachment(self):
         for rec in self:
             rec.has_attachment = bool(rec.attachment_id)
 
-    @api.constrains('is_current', 'product_tmpl_id', 'state')
+    @api.constrains('is_current', 'product_tmpl_id', 'state', 'version')
     def _check_single_current_per_product(self):
         for rec in self:
             if not rec.is_current:
@@ -129,23 +176,21 @@ class WbProductRelease(models.Model):
                     "Nur 'published' Releases können auf 'is_current' "
                     "gesetzt werden — Release '%s' ist '%s'."
                 ) % (rec.display_name, rec.state))
-            duplicates = self.sudo().search([
-                ('product_tmpl_id', '=', rec.product_tmpl_id.id),
-                ('is_current', '=', True),
-                ('id', '!=', rec.id),
-            ])
+            duplicates = self.sudo().search(
+                rec._same_series_domain() + [('is_current', '=', True)])
             if duplicates:
                 raise ValidationError(_(
-                    "Pro Produkt darf nur eine Release 'is_current' sein. "
-                    "Bestehende: %s. Bitte action_set_current verwenden, "
-                    "die das automatisch umsetzt."
+                    "Pro Produkt und Odoo-Serie darf nur eine Release "
+                    "'is_current' sein. Bestehende: %s. Bitte "
+                    "action_set_current verwenden, die das automatisch umsetzt."
                 ) % ', '.join(duplicates.mapped('display_name')))
 
     def action_set_current(self):
         """Markiert diese Release als aktuelle Version.
 
         Setzt ``is_current=False`` auf allen anderen Releases desselben
-        Produkts und ``is_current=True`` auf dieser. Falls die Release
+        Produkts **und derselben Odoo-Serie** und ``is_current=True`` auf
+        dieser. Die aktuelle Release anderer Serien bleibt. Falls die Release
         noch im Draft ist, wird sie zugleich auf 'published' gesetzt.
         """
         self.ensure_one()
@@ -155,11 +200,14 @@ class WbProductRelease(models.Model):
                 "eine Datei hochladen."
             ) % self.display_name)
 
-        siblings = self.sudo().search([
-            ('product_tmpl_id', '=', self.product_tmpl_id.id),
-            ('is_current', '=', True),
-            ('id', '!=', self.id),
-        ])
+        # Zwei gleichzeitige Aufrufe fuer dasselbe Produkt nacheinander: der
+        # Constraint sieht nur die eigene Transaktion, beide koennten sonst
+        # je eine Release derselben Serie auf aktuell setzen.
+        self.env.cr.execute(SQL(
+            "SELECT id FROM product_template WHERE id = %s FOR UPDATE",
+            self.product_tmpl_id.id))
+        siblings = self.sudo().search(
+            self._same_series_domain() + [('is_current', '=', True)])
         siblings.write({'is_current': False})
 
         vals = {'is_current': True}
