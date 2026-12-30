@@ -304,14 +304,18 @@ class TestActivationConsents(TransactionCase):
             'email': 'nachweis@kunde.de'})
         kaputt = Event.log_event(license, 'newsletter_optin_failed',
                                  details='kein JSON')
+        liste = Event.log_event(license, 'newsletter_optin_failed', details='[]')
         path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                             'migrations', '19.0.2.19.2', 'post-migration.py')
         spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_19_2', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        module.migrate(self.env.cr, None)  # Neuinstallation: nichts anfassen
+        alt.invalidate_recordset(['details'])
+        self.assertIn('alt@kunde.de', alt.details)
         for _lauf in range(2):  # idempotent
             module.migrate(self.env.cr, '19.0.2.19.1')
-            (alt | neu | einwilligung | kaputt).invalidate_recordset(['details'])
+            (alt | neu | einwilligung | kaputt | liste).invalidate_recordset(['details'])
             self.assertEqual(json.loads(alt.details),
                              {'reason': 'mass_mailing_not_installed'})
             self.assertEqual(json.loads(neu.details),
@@ -319,6 +323,7 @@ class TestActivationConsents(TransactionCase):
             self.assertIn('nachweis@kunde.de', einwilligung.details,
                           "Einwilligungsnachweise bleiben unberuehrt.")
             self.assertEqual(kaputt.details, 'kein JSON')
+            self.assertEqual(liste.details, '[]')
 
 
 @tagged('wb_subscription', 'wb_activate_consents', '-at_install', 'post_install')
