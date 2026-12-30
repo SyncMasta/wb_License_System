@@ -14,6 +14,8 @@ Deckt:
   Token abgelehnt
 """
 import hashlib
+import importlib.util
+import json
 import os
 import re
 from datetime import timedelta
@@ -21,6 +23,7 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from odoo import fields
+from odoo.api import Environment
 from odoo.tests import HttpCase, TransactionCase, tagged
 
 
@@ -269,6 +272,58 @@ class TestActivationConsents(TransactionCase):
         meldungen = [c.args[0] % c.args[1:] for c in info.call_args_list]
         self.assertTrue(any('keine Newsletter-Liste' in m for m in meldungen), meldungen)
         self.assertFalse(any('news2@kunde.de' in m for m in meldungen))
+
+    def test_optin_failed_event_without_address(self):
+        """Fehlt mass_mailing, haelt das Event nur den Grund fest, nicht die
+        Adresse: fuer diesen Event-Typ gilt keine Loeschfrist."""
+        license, _code = self._make_issued_license()
+        original_get = Environment.get
+
+        def ohne_mass_mailing(env, name, default=None):
+            if name == 'mailing.contact':
+                return default
+            return original_get(env, name, default)
+
+        with patch.object(Environment, 'get', ohne_mass_mailing):
+            self.assertFalse(license._add_to_product_newsletter('fehl@kunde.de'))
+        event = self.env['wb.license.event'].search([
+            ('license_id', '=', license.id),
+            ('event_type', '=', 'newsletter_optin_failed')])
+        self.assertEqual(len(event), 1)
+        self.assertEqual(json.loads(event.details),
+                         {'reason': 'mass_mailing_not_installed'})
+
+    def test_migration_removes_address_from_old_optin_failed_events(self):
+        license, _code = self._make_issued_license()
+        Event = self.env['wb.license.event']
+        alt = Event.log_event(license, 'newsletter_optin_failed', details={
+            'reason': 'mass_mailing_not_installed', 'email': 'alt@kunde.de'})
+        neu = Event.log_event(license, 'newsletter_optin_failed', details={
+            'reason': 'mass_mailing_not_installed'})
+        einwilligung = Event.log_event(license, 'privacy_accepted', details={
+            'email': 'nachweis@kunde.de'})
+        kaputt = Event.log_event(license, 'newsletter_optin_failed',
+                                 details='kein JSON')
+        liste = Event.log_event(license, 'newsletter_optin_failed', details='[]')
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                            'migrations', '19.0.2.19.2', 'post-migration.py')
+        spec = importlib.util.spec_from_file_location('wb_sub_mig_19_0_2_19_2', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, None)  # Neuinstallation: nichts anfassen
+        alt.invalidate_recordset(['details'])
+        self.assertIn('alt@kunde.de', alt.details)
+        for _lauf in range(2):  # idempotent
+            module.migrate(self.env.cr, '19.0.2.19.1')
+            (alt | neu | einwilligung | kaputt | liste).invalidate_recordset(['details'])
+            self.assertEqual(json.loads(alt.details),
+                             {'reason': 'mass_mailing_not_installed'})
+            self.assertEqual(json.loads(neu.details),
+                             {'reason': 'mass_mailing_not_installed'})
+            self.assertIn('nachweis@kunde.de', einwilligung.details,
+                          "Einwilligungsnachweise bleiben unberuehrt.")
+            self.assertEqual(kaputt.details, 'kein JSON')
+            self.assertEqual(liste.details, '[]')
 
 
 @tagged('wb_subscription', 'wb_activate_consents', '-at_install', 'post_install')
